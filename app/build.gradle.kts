@@ -29,8 +29,8 @@ android {
         applicationId = "com.sangege.moqpublisher"
         minSdk = 24
         targetSdk = 37
-        versionCode = 52
-        versionName = "1.0.51"
+        versionCode = 53
+        versionName = "1.0.52"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "GITHUB_APP_UPDATES", "true")
@@ -135,6 +135,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.java.websocket)
 
     // CameraX
     implementation(libs.camerax.core)

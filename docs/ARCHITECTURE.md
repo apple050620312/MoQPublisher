@@ -37,6 +37,7 @@ flowchart LR
 - `CameraCaptureEngine` 管理 CameraX。`CameraSurfaceRenderer` 將相機紋理送到預覽與 MediaCodec input surface，避免在正常路徑複製 YUV。
 - BroadcastService 在收到本場直播的投影同意結果後，先啟用 mediaProjection 前景服務類型，再由 ScreenCaptureEngine 取得投影。每份授權只建立一個 VirtualDisplay，畫面尺寸改變時調整原有顯示器。
 - VirtualDisplay 接到共用 EGL renderer 的 SurfaceTexture。螢幕與相機沿用同一個編碼、影格節奏、時間戳和 MoQ 發布路徑。螢幕來源釋放後，相機開播的場次恢復 CameraX，螢幕開播的場次結束。Android 10 以上可在螢幕開播前選播放音訊並沿用現有 Opus 路徑。
+- 主播聊天室由前景 Compose 畫面持有兩個唯讀 WebSocket 訂閱，並用獨立的 Android 安全視窗顯示近期訊息。相機和錄影管線持續從 EGL 輸出影音。選擇或啟用螢幕來源時隱藏聊天視窗。
 - 推流並錄影時先啟用擷取，再連線 Relay。網路切換只重建 Relay 與上傳執行緒，保留 MediaCodec、AudioRecord、錄影 worker 與時間基準。只錄影使用相同的擷取和 MP4 路徑。
 - 錄影 worker 在關鍵影格開始分段，編碼世代、尺寸、編碼參數及聲道改變時完成原段。它獨立管理 AAC 輸出、佇列、儲存空間及 MP4 封裝。完成並關閉封裝後才把檔案列為可匯出。
 - 遠端存取由 BroadcastSession 啟用，在區域 IPv4 位址接受單一 TLS 用戶端。每次配對使用新的 Android Keystore 證書和隨機憑證。桌面程式先比對證書 SHA-256 才送憑證。手機可授權查看或控制，控制命令同時檢查配對授權與場次。撤銷或停止場次會關閉監聽與用戶端連線。

@@ -69,6 +69,14 @@ Enter the pairing code at the hidden prompt. The client pins the phone's TLS cer
 In **Settings → Video overlay**, enable **Show overlay**. Open **Edit overlay** to import a PNG, JPEG or WebP logo, enter text or a watermark, and add a clock or session timer. Select the corner, scale and opacity, then apply. The preview fits the encoded frame while the overlay is visible during capture. The same overlay appears in the live video and local MP4.
 6. The core must be ready before streaming. Compatible core updates apply on the next cold launch. During a broadcast, select a resolution and FPS together and tap **Apply resolution and frame rate**. The app saves the new mode when the rebuilt video track writes its first keyframe. If configuration fails or times out, it restores the previous settings. Stop before changing the codec. To stop a live broadcast, confirm in the app or use **Stop immediately** in the notification. You can turn off the app confirmation in Broadcast behavior.
 
+### Live chat for the broadcaster
+
+Open **Settings → Live chat** and enable Twitch, Streamer.bot, or both. For Twitch, enter a public channel name or its Twitch URL. Use **Save chat settings** to connect in read-only guest mode.
+
+For Streamer.bot, start its WebSocket server on your computer and enable its chat platform integrations. On the same network, use the computer's local IP and configured port, such as `ws://192.168.1.25:8080/`. The server must listen on the computer's LAN interface for the phone to reach it. Enter the WebSocket password if configured and allow Android local network access when prompted. Use `wss://` for remote servers that present a trusted certificate. [Streamer.bot WebSocket setup](https://docs.streamer.bot/guide/servers/websocket)
+
+The collapsible panel shows incoming Twitch, YouTube, and Kick messages from the enabled sources at the bottom left of the camera preview. The viewer sees the camera output and configured video overlays. The chat panel is hidden while using the app's screen-broadcast source.
+
 In landscape, the narrow left rail contains camera switching, center focus, torch, Settings and the details toggle. The narrow right rail contains a vertical zoom slider and the broadcast button. Drag upward to zoom in or downward to zoom out; tap the displayed zoom ratio to reset to 1.0x. Statistics and diagnostic export open in a separate panel beside the right rail. The actions and details can scroll on short screens; the zoom rail accepts vertical drags directly. Portrait keeps one set of focus/torch controls and a separate zoom row.
 
 Settings are grouped as Broadcast behavior (background broadcast and landscape lock), Connection (relay URL and broadcast path), Video (codec, resolution, FPS and bitrate), Audio (microphone, channels, quality and gain), Security & Authentication (JWT and TLS), and Appearance & Language (theme and language). The exposure icon beside the zoom controls opens the EV slider and reset action. Unsupported cameras show a localized explanation.
@@ -128,7 +136,7 @@ Build the debug APK with:
 Run Android lint with `./gradlew lintDebug`. JVM tests cover timing, throughput, stride-aware pixel copying and AVC/HEVC access-unit packaging. Hardware encoding and end-to-end relay playback require an Android device; successful JVM tests and APK compilation do not validate those device paths.
 
 
-## APK variants (v1.0.51)
+## APK variants (v1.0.52)
 
 Build all variants with `./gradlew assembleDebug assembleCompact assembleRelease assembleOffline testDebugUnitTest lintDebug lintCompact lintRelease`. Compact and release enable R8/resource shrinking; debug retains development tooling. Release, compact and debug omit `libmoq_ffi.so`, while offline packages the official core as verified assets for the three supported Android ABIs. The local APKs are signed with the existing development certificate for in-place sideload updates. The Kotlin client remains 0.5.3 / FFI bindings 0.4.26; startup accepts newer official cores only when the complete UniFFI contract matches (currently 0.4.27). The core architecture must match both the device ABI preference and the running process bitness. The official upstream currently supplies no 32-bit x86 core.
 

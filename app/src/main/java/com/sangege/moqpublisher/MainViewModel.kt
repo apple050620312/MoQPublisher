@@ -89,6 +89,7 @@ class MainViewModel internal constructor(
     private val core = (application as MoqApplication).core
     private val appUpdates = (application as MoqApplication).appUpdates
     private val presetRepository = StreamPresetRepository(prefs)
+    internal val liveChat = LiveChatPreferences(prefs, tokenStore)
     private val capabilityRepository = DeviceCapabilityRepository()
     private var applyingPreset = false
     val coreState = core.state

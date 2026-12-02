@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -166,6 +168,9 @@ fun MainScreen(viewModel: MainViewModel) {
     var notificationsRequested by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    val chatSettings by viewModel.liveChat.settings.collectAsState()
+    var chatLocalPermission by remember { mutableStateOf(chatLocalNetworkAllowed(context)) }
+    val chatOverlay = rememberLiveChat(viewModel.liveChat, chatSettings, isResumed, chatLocalPermission)
     var resetRemindersOnStart by remember { mutableStateOf(false) }
     var pendingInstallPermission by rememberSaveable { mutableStateOf(false) }
     var preparingAppInstall by remember { mutableStateOf(false) }
@@ -296,6 +301,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
+                    chatLocalPermission = chatLocalNetworkAllowed(context)
                     hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                     hasAudioPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                     viewModel.refreshAudioInputDevices()
@@ -328,6 +334,10 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
     val openSettings = { openAboutOnEntry = false; showSettings = true }
+    val showChat = showLiveChat(
+        chatSettings.enabled, isResumed, showSettings,
+        screenCaptureState.busy || preferScreen || projectionGeneration != null
+    )
     BackHandler(enabled = showSettings) { showSettings = false }
     Box(Modifier.fillMaxSize()) {
         if (!hasCameraPermission && !preferScreen && !screenCaptureState.busy) {
@@ -351,6 +361,9 @@ fun MainScreen(viewModel: MainViewModel) {
                 cameraControlState = cameraControlState,
                 showDetails = showCameraDetails,
                 wideLayout = wideLayout,
+                chatOverlay = { modifier, height ->
+                    if (showChat) LiveChatOverlay(chatSettings, chatOverlay, height, modifier)
+                },
                 onToggleBroadcast = onToggleBroadcast,
                 onToggleDetails = { viewModel.setShowCameraDetails(!showCameraDetails) },
                 onOpenSettings = openSettings
@@ -431,6 +444,11 @@ fun MainScreen(viewModel: MainViewModel) {
                 onEnableRemote = enableRemote,
                 onRevokeRemote = viewModel::revokeRemote, onCopyPairing = viewModel::copyRemotePairingCode,
                 overlay = viewModel.overlay,
+                chatSettings = {
+                    LiveChatSettingsContent(viewModel.liveChat, chatSettings, chatOverlay, chatLocalPermission) {
+                        chatLocalPermission = it
+                    }
+                },
                 coreState = coreState, onCoreCheck = viewModel::checkCoreUpdates,
                 appUpdateState = appUpdateState, onAppUpdateCheck = viewModel::checkAppUpdates,
                 onAppUpdateDownload = viewModel::downloadAppUpdate, onAppUpdateInstall = installAppUpdate,
@@ -583,6 +601,7 @@ private fun CameraStage(
     cameraControlState: CameraControlState,
     showDetails: Boolean,
     wideLayout: Boolean,
+    chatOverlay: @Composable (Modifier, Dp) -> Unit,
     onToggleBroadcast: () -> Unit,
     onToggleDetails: () -> Unit,
     onOpenSettings: () -> Unit
@@ -598,18 +617,18 @@ private fun CameraStage(
             CameraLandscapeControls(
                 viewModel, streamState, configurationError, relay, path, codec, targetResolution, fps,
                 audioCaptureStatus, cameraControls, cameraControlState, showDetails,
-                onToggleBroadcast, onToggleDetails, onOpenSettings
+                onToggleBroadcast, onToggleDetails, onOpenSettings, chatOverlay
             )
         } else if (showDetails) {
             CameraDetailsBottomPanel(
                 viewModel, streamState, configurationError, relay, path, codec, targetResolution, fps,
-                audioCaptureStatus, cameraControls, cameraControlState, onToggleBroadcast, onToggleDetails, onOpenSettings
+                audioCaptureStatus, cameraControls, cameraControlState, onToggleBroadcast, onToggleDetails, onOpenSettings, chatOverlay
             )
         } else {
             val recording by viewModel.recordingPreferences.collectAsState()
             CameraOnlyControls(
                 streamState, configurationError, cameraControls, cameraControlState, onToggleBroadcast,
-                onToggleDetails, onOpenSettings, viewModel::toggleCamera, recordOnly = !recording.mode.publishes
+                onToggleDetails, onOpenSettings, viewModel::toggleCamera, !recording.mode.publishes, chatOverlay
             )
         }
     }
@@ -631,7 +650,8 @@ private fun CameraLandscapeControls(
     showDetails: Boolean,
     onToggleBroadcast: () -> Unit,
     onToggleDetails: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    chatOverlay: @Composable (Modifier, Dp) -> Unit
 ) {
     // The narrow camera rails stay in place when the separate details panel opens.
     // All overlays share the same PreviewView, keeping the camera session bound.
@@ -675,7 +695,9 @@ private fun CameraLandscapeControls(
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                chatOverlay(Modifier.align(AbsoluteAlignment.BottomLeft), 140.dp)
+            }
             if (showDetails) {
                 CameraDetailsSidePanel(
                     viewModel, state, configurationError, relay, path, codec, resolution, fps,
@@ -799,18 +821,22 @@ private fun BoxScope.CameraDetailsBottomPanel(
     cameraControlState: CameraControlState,
     onToggleBroadcast: () -> Unit,
     onToggleDetails: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    chatOverlay: @Composable (Modifier, Dp) -> Unit
 ) {
     val height = LocalWindowInfo.current.containerSize.height
     val maxHeight = with(LocalDensity.current) { height.toDp() * 0.62f }.coerceAtLeast(220.dp)
-    Surface(
-        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight).navigationBarsPadding(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f), tonalElevation = 4.dp
-    ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            CameraPanelHeader(onToggleDetails, onOpenSettings, viewModel::toggleCamera)
-            CameraControlBar(cameraControls, cameraControlState)
-            StreamControls(viewModel, state, configurationError, relay, path, codec, resolution, fps, audio, onToggleBroadcast)
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
+        chatOverlay(Modifier.align(AbsoluteAlignment.Left).padding(start = 12.dp, bottom = 6.dp), 144.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f), tonalElevation = 4.dp
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                CameraPanelHeader(onToggleDetails, onOpenSettings, viewModel::toggleCamera)
+                CameraControlBar(cameraControls, cameraControlState)
+                StreamControls(viewModel, state, configurationError, relay, path, codec, resolution, fps, audio, onToggleBroadcast)
+            }
         }
     }
 }
@@ -845,7 +871,8 @@ private fun BoxScope.CameraOnlyControls(
     onToggleDetails: () -> Unit,
     onOpenSettings: () -> Unit,
     onSwitchCamera: () -> Unit,
-    recordOnly: Boolean
+    recordOnly: Boolean,
+    chatOverlay: @Composable (Modifier, Dp) -> Unit
 ) {
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -874,15 +901,18 @@ private fun BoxScope.CameraOnlyControls(
                 modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp)
             )
         }
-        Surface(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp),
-            shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), tonalElevation = 4.dp
-        ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CameraControlBar(cameraControls, cameraControlState, compact = true)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StreamStateBadge(state)
-                    BroadcastButton(state, onToggleBroadcast, Modifier.weight(1f), recordOnly = recordOnly)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
+            chatOverlay(Modifier.align(AbsoluteAlignment.Left).padding(bottom = 8.dp), 152.dp)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), tonalElevation = 4.dp
+            ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CameraControlBar(cameraControls, cameraControlState, compact = true)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StreamStateBadge(state)
+                        BroadcastButton(state, onToggleBroadcast, Modifier.weight(1f), recordOnly = recordOnly)
+                    }
                 }
             }
         }
@@ -1285,6 +1315,7 @@ internal fun SettingsScreen(
     remoteControlState: RemoteControlState, remoteAvailable: Boolean, onEnableRemote: (RemoteAccess) -> Unit,
     onRevokeRemote: () -> Unit, onCopyPairing: () -> Boolean,
     overlay: StreamOverlay,
+    chatSettings: @Composable () -> Unit,
     coreState: CoreState, onCoreCheck: () -> Unit,
     appUpdateState: AppUpdateState, onAppUpdateCheck: () -> Unit,
     onAppUpdateDownload: () -> Unit, onAppUpdateInstall: () -> Unit,
@@ -1383,6 +1414,9 @@ internal fun SettingsScreen(
             onEnableRemote, onRevokeRemote, onCopyPairing
         )
         OverlaySettingsCard(overlay)
+        SettingCard(stringResource(R.string.chat_title), stringResource(R.string.chat_description)) {
+            chatSettings()
+        }
         SettingCard(stringResource(R.string.audio_settings), stringResource(R.string.audio_settings_description)) {
             SettingSwitch(stringResource(R.string.broadcast_audio), stringResource(R.string.broadcast_audio_hint), enableAudio, onEnableAudioChange, editable)
             SelectionDropdown(

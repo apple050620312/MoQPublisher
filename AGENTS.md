@@ -1343,3 +1343,10 @@ P0 > P1 > P2
 - Android 36 模擬器以兩種 codec 各在 640×480／24、1280×720／30、1920×1080／60 的設定產出可獨立解碼的關鍵影格。本機 Draft 18 Relay 另收到兩種 codec 的 480p24、720p30 相機推流，FFmpeg 解碼尺寸相符，模擬器的實測幀率低於設定值。
 - 232 項 JVM 測試、Release／Offline APK、Android Test APK、lint（0 errors）、UTF-8/XML、包名、版本、ABI、APK 簽章和 ZIP 對齊檢查通過。原回報手機的持續幀率、Cloudflare／moq.pro 與 OBS Browser Source 的 WebTransport 播放尚待驗證。
 - Release APK SHA-256 為 `d6425712820394d3a7e90db64615f4962ed632aa71914de5953a6a54ca967566`，Offline APK 為 `5fd302056d62fd9fc82f2d138e0b1f459237a5b3b4215e16d0b3f1665faf90c8`。
+
+### 2026-12-02
+
+- `v1.0.52` 加入直向與橫向相機預覽左下角的可收合直播聊天室。Twitch 以訪客模式讀取公開頻道，Streamer.bot 以 WebSocket 接收 Twitch、YouTube 和 Kick 聊天事件。兩個來源可同時開啟，同 ID 的 Twitch 訊息會去重。
+- 主播介面使用獨立安全視窗顯示訊息，螢幕來源及投影授權期間隱藏。連線由前景介面管理，與 MoQ 傳輸和錄影管線獨立。Streamer.bot 密碼使用既有 Android Keystore 儲存。
+- 239 項 JVM 測試通過，Release、Offline、Android Test APK 與 lint（0 errors）驗證通過。Android 36 模擬器確認 Twitch 公開頻道可透過 TLS 加入、Streamer.bot 的本機 WebSocket 認證與重連、繁中收合操作及安全視窗旗標。簽署版已覆蓋安裝並確認直橫向位置。尚未在實體手機與使用者的 Streamer.bot 桌面環境測試。
+- Release APK SHA-256 為 `02cb2afa1877a9e440dd5d1b0ab9b15525514090fbae86780940db188f35b34a`，Offline APK 為 `5045020a65733d7a99b90f1b0981c389ceca27eb1211d9dc2d878ea33cfed197`。
