@@ -1373,3 +1373,4 @@ P0 > P1 > P2
 - `v1.0.54` 驗證：`testDebugUnitTest` 256 項、`assembleRelease`、`assembleOffline`、`assembleDebugAndroidTest`、`lintRelease`（0 errors）、簽章與 zipalign 通過，已上傳 GitHub Release 並核對資產雜湊。未在模擬器或實機執行此版。Release APK SHA-256 為 `d6cf54d39f654d8e057f2b5470b19e3c71dd63309efcb570a3a0f9d7b001a79b`，Offline APK 為 `af6aeed9b5e0f28887c0fc0d3f635975585148f108f5bb8e2f7e18e95d547d51`。
 - `v1.0.55` 橫向主畫面重排：移除左右兩條不透明直欄。狀態與警告固定在左上，設定、切換鏡頭、開播、靜音與資訊集中在右側，曝光、對焦、閃光燈與變焦集中在下方。開播或展開資訊時，開播鍵與設定鍵位置不變。空間不足時先隱藏變焦滑桿，再隱藏整條鏡頭列，仍可用手勢操作。
 - 驗證：`testDebugUnitTest` 258 項、`assembleRelease`、`assembleOffline`、`assembleDebugAndroidTest`、`lintRelease`（0 errors）通過，新增橫向控制項位置與重疊測試。聊天室視窗本身與真實相機畫面不在截圖內，未在模擬器或實機執行。
+- `v1.0.55` 已上傳 GitHub Release 並核對資產雜湊，簽章與 zipalign 通過。Release APK SHA-256 為 `ca38d99f2a9e9659677108837d6bd49d9e7a4a05ccf5a856ebf26a753dc0adb4`，Offline APK 為 `ef39ff6d61ad3d5385f61cacbbca650653a02e98db290aef4ddd25a761dcd43d`。
