@@ -961,22 +961,18 @@ private fun LiveStats(
     val throughput = stats.sendRateKbps?.let { stringResource(R.string.value_mbps, it / 1000.0) } ?: unavailable
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.live_stats), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.live_stats), style = MaterialTheme.typography.titleSmall)
                 TextButton(onClick = { professional = !professional }) {
                     Text(stringResource(if (professional) R.string.dashboard_simple else R.string.dashboard_professional))
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatItem(stringResource(R.string.stat_duration), duration, Modifier.weight(1f))
-                StatItem(stringResource(R.string.stat_bitrate), throughput, Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatItem(stringResource(R.string.stat_published_fps), stats.publishedFps?.let {
-                    stringResource(R.string.value_fps_decimal, it)
-                } ?: unavailable, Modifier.weight(1f))
-                StatItem(stringResource(R.string.stat_network), stringResource(stats.network.label), Modifier.weight(1f))
-            }
+            StatPair(stringResource(R.string.stat_duration) to duration, stringResource(R.string.stat_bitrate) to throughput)
+            StatPair(
+                stringResource(R.string.stat_published_fps) to
+                    (stats.publishedFps?.let { stringResource(R.string.value_fps_decimal, it) } ?: unavailable),
+                stringResource(R.string.stat_network) to stringResource(stats.network.label)
+            )
             if (professional) {
                 val width = stats.encodedWidth
                 val height = stats.encodedHeight
@@ -984,12 +980,10 @@ private fun LiveStats(
                     stringResource(R.string.video_summary, codecDisplayName(codec), width, height, stats.targetFps ?: fps)
                 } else stringResource(R.string.value_codec_fps, codecDisplayName(codec), stats.targetFps ?: fps)
                 StatItem(stringResource(R.string.stat_codec), mode, Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatItem(stringResource(R.string.stat_rtt), stats.rttMs?.let { stringResource(R.string.value_ms, it) }
-                        ?: unavailable, Modifier.weight(1f))
-                    StatItem(stringResource(R.string.stat_sent), stats.bytesSentMb?.let { stringResource(R.string.value_mb, it) }
-                        ?: unavailable, Modifier.weight(1f))
-                }
+                StatPair(
+                    stringResource(R.string.stat_rtt) to (stats.rttMs?.let { stringResource(R.string.value_ms, it) } ?: unavailable),
+                    stringResource(R.string.stat_sent) to (stats.bytesSentMb?.let { stringResource(R.string.value_mb, it) } ?: unavailable)
+                )
                 stats.encoderName?.let { StatItem(stringResource(R.string.stat_encoder), it, Modifier.fillMaxWidth()) }
                 stats.videoBitrateBps?.let { bitrate ->
                     StatItem(stringResource(R.string.stat_encoder_bitrate),
@@ -998,12 +992,11 @@ private fun LiveStats(
                 if (stats.runtimeBitrateSupport == RuntimeBitrateSupport.REJECTED) {
                     SupportingText(stringResource(R.string.error_bitrate_codec_change))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val queueAge = stats.videoQueueAgeMs?.let { stringResource(R.string.value_ms, it) } ?: unavailable
-                    StatItem(stringResource(R.string.stat_queue),
-                        stringResource(R.string.value_queue_status, stats.videoQueueDepth, queueAge), Modifier.weight(1f))
-                    StatItem(stringResource(R.string.stat_lost), stats.packetsLost?.toString() ?: unavailable, Modifier.weight(1f))
-                }
+                val queueAge = stats.videoQueueAgeMs?.let { stringResource(R.string.value_ms, it) } ?: unavailable
+                StatPair(
+                    stringResource(R.string.stat_queue) to stringResource(R.string.value_queue_status, stats.videoQueueDepth, queueAge),
+                    stringResource(R.string.stat_lost) to (stats.packetsLost?.toString() ?: unavailable)
+                )
                 Text(stringResource(R.string.stat_video_drops, stats.recentVideoDrops), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.stat_device_readings,
                     deviceHealth.batteryPercent?.let { "$it%" } ?: unavailable,
@@ -1168,32 +1161,37 @@ internal fun SettingsScreen(
     var section by rememberSaveable { mutableStateOf(if (openAboutOnEntry) SettingsSection.ABOUT else null) }
     LaunchedEffect(openAboutOnEntry) { if (openAboutOnEntry) section = SettingsSection.ABOUT }
     // Registered after the caller's handler, so Back leaves a section before it leaves Settings.
-    BackHandler(enabled = section != null) { section = null }
+    // Side by side, the list never goes away and Back leaves Settings directly.
+    val twoPane = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+    BackHandler(enabled = section != null && !twoPane) { section = null }
     val homeScroll = rememberScrollState()
     val sectionScroll = rememberSaveable(section, saver = ScrollState.Saver) { ScrollState(0) }
-    val current = section
+    val current = section ?: SettingsSection.CONNECTION.takeIf { twoPane }
+    val summary: @Composable (SettingsSection) -> String = { item ->
+        when (item) {
+            SettingsSection.CONNECTION -> stringResource(if (relayProfile.provider == RelayProvider.CLOUDFLARE)
+                R.string.provider_cloudflare else R.string.provider_moq_pro)
+            SettingsSection.VIDEO -> stringResource(R.string.video_summary, codecDisplayName(videoCodec),
+                videoResolution.width, videoResolution.height, videoFps)
+            SettingsSection.CAMERA -> stringResource(if (preferScreen) R.string.video_source_screen else R.string.video_source_camera)
+            SettingsSection.AUDIO -> if (enableAudio) stringResource(R.string.settings_audio_summary,
+                channelDisplayName(audioChannel), audioGain) else stringResource(R.string.settings_audio_off)
+            SettingsSection.RECORDING -> stringResource(recordingPreferences.mode.label)
+            SettingsSection.ABOUT -> stringResource(R.string.app_update_current, appUpdateState.currentVersion)
+            else -> stringResource(checkNotNull(item.summary))
+        }
+    }
     SettingsScaffold(
-        title = stringResource(current?.title ?: R.string.settings),
-        onBack = { if (section != null) section = null else onBack() },
-        scroll = if (current == null) homeScroll else sectionScroll
+        title = stringResource(current?.title?.takeUnless { twoPane } ?: R.string.settings),
+        onBack = { if (section != null && !twoPane) section = null else onBack() },
+        scroll = if (current == null) homeScroll else sectionScroll,
+        sideScroll = homeScroll,
+        side = if (twoPane) ({ SettingsHome(selected = current, onOpen = { section = it }) }) else null
     ) {
         profileError?.let { StatusNotice(it.text(), error = true) }
         if (isStreaming && (current == null || current.lockedWhileLive)) StatusNotice(stringResource(R.string.streaming_settings_locked))
         when (current) {
-        null -> SettingsHome({ section = it }) { item ->
-            when (item) {
-                SettingsSection.CONNECTION -> stringResource(if (relayProfile.provider == RelayProvider.CLOUDFLARE)
-                    R.string.provider_cloudflare else R.string.provider_moq_pro)
-                SettingsSection.VIDEO -> stringResource(R.string.video_summary, codecDisplayName(videoCodec),
-                    videoResolution.width, videoResolution.height, videoFps)
-                SettingsSection.CAMERA -> stringResource(if (preferScreen) R.string.video_source_screen else R.string.video_source_camera)
-                SettingsSection.AUDIO -> if (enableAudio) stringResource(R.string.settings_audio_summary,
-                    channelDisplayName(audioChannel), audioGain) else stringResource(R.string.settings_audio_off)
-                SettingsSection.RECORDING -> stringResource(recordingPreferences.mode.label)
-                SettingsSection.ABOUT -> stringResource(R.string.app_update_current, appUpdateState.currentVersion)
-                else -> stringResource(checkNotNull(item.summary))
-            }
-        }
+        null -> SettingsHome(summary, onOpen = { section = it })
         SettingsSection.CONNECTION -> {
         SettingCard(stringResource(R.string.connection_settings), stringResource(R.string.connection_settings_description)) {
             SelectionDropdown(stringResource(R.string.relay_provider), relayProfile.provider, listOf(
@@ -1876,15 +1874,30 @@ private fun CoreStatusCard(state: CoreState, onCheck: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsScaffold(title: String, onBack: () -> Unit, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
-    Scaffold(modifier = Modifier.fillMaxSize().imePadding(), topBar = {
+private fun SettingsScaffold(
+    title: String, onBack: () -> Unit, scroll: ScrollState, sideScroll: ScrollState,
+    side: (@Composable () -> Unit)?, content: @Composable ColumnScope.() -> Unit
+) {
+    // In landscape the camera cutout sits beside the content rather than above it.
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    Scaffold(modifier = Modifier.fillMaxSize().imePadding(), contentWindowInsets = insets, topBar = {
         TopAppBar(title = { Text(title) }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
-        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
+        }, windowInsets = insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            // A short window needs its height for the settings themselves.
+            expandedHeight = if (side != null) 56.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
     }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(scroll).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+        Row(Modifier.fillMaxSize().padding(padding)) {
+            if (side != null) Column(
+                Modifier.weight(0.36f).fillMaxHeight().verticalScroll(sideScroll).padding(start = 16.dp, top = 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) { side() }
+            Box(Modifier.weight(0.64f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().verticalScroll(scroll)
+                    .padding(horizontal = 16.dp, vertical = if (side != null) 8.dp else 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+            }
         }
     }
 }
@@ -1988,6 +2001,25 @@ fun formatResolutionLabel(size: Size): String {
         else stringResource(R.string.resolution_value, size.width, size.height)
 }
 
+/** Two columns when both values fit on one line, otherwise one compact row per value. */
+@Composable
+private fun StatPair(first: Pair<String, String>, second: Pair<String, String>) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 200.dp * LocalDensity.current.fontScale) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatItem(first.first, first.second, Modifier.weight(1f))
+            StatItem(second.first, second.second, Modifier.weight(1f))
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, value) in listOf(first, second)) FlowRow(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+    }
+}
+
 @Composable
 fun StatItem(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2012,18 +2044,20 @@ fun StreamStateBadge(state: StreamState, detail: String? = null) {
         StreamState.Idle -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val animatedColor by animateColorAsState(color, label = "badgeColor")
-    Surface(shape = CircleShape, color = animatedColor, contentColor = foreground) {
+    Surface(shape = MaterialTheme.shapes.large, color = animatedColor, contentColor = foreground) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(6.dp).background(foreground, CircleShape))
-            Text(stringResource(when (state) {
-                StreamState.Idle -> R.string.status_idle
-                StreamState.Connecting -> R.string.status_connecting
-                is StreamState.Live -> state.statusResource()
-                is StreamState.Error -> R.string.status_error
-            }), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
-            detail?.let { Text(it, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, maxLines = 1) }
+            // Large text moves the duration to a second line instead of shortening the status.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(when (state) {
+                    StreamState.Idle -> R.string.status_idle
+                    StreamState.Connecting -> R.string.status_connecting
+                    is StreamState.Live -> state.statusResource()
+                    is StreamState.Error -> R.string.status_error
+                }), style = MaterialTheme.typography.labelMedium)
+                detail?.let { Text(it, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, maxLines = 1) }
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package com.sangege.moqpublisher
 
 import android.Manifest
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.opengl.EGL14
@@ -83,6 +84,12 @@ class ScreenLayoutTest {
     fun lightEnglishLargeText() = audit("light-en-large", AppTheme.LIGHT, AppLanguage.ENGLISH, 1.8f)
 
     @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun landscapeDarkChinese() = audit("land-zh", AppTheme.DARK, AppLanguage.TRADITIONAL_CHINESE, 1f)
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun smallLandscapeEnglish() = audit("land-en-small", AppTheme.LIGHT, AppLanguage.ENGLISH, 1f)
+
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
     fun landscapeChineseLargeText() = audit("land-zh-large", AppTheme.LIGHT, AppLanguage.TRADITIONAL_CHINESE, 1.8f)
 
     private fun audit(name: String, theme: AppTheme, language: AppLanguage, fontScale: Float) {
@@ -90,10 +97,11 @@ class ScreenLayoutTest {
         RuntimeEnvironment.setFontScale(fontScale)
         app.getSharedPreferences("moq_stream_prefs", Context.MODE_PRIVATE).edit()
             .putString("app_theme", theme.name).putString("app_language", language.name).commit()
-        val strings = app.createConfigurationContext(android.content.res.Configuration(app.resources.configuration).apply {
+        val strings = app.createConfigurationContext(Configuration(app.resources.configuration).apply {
             setLocale(java.util.Locale.forLanguageTag(checkNotNull(language.tag)))
         })
         val problems = mutableListOf<String>()
+        val landscape = app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             fun check(screen: String) {
                 compose.waitForIdle()
@@ -107,6 +115,14 @@ class ScreenLayoutTest {
                 }
             }
             check("main")
+            val details = strings.getString(R.string.show_details)
+            compose.onAllNodesWithContentDescription(details).onFirst().performClick()
+            for ((screen, state, health) in broadcastStates) {
+                showBroadcast(state, health)
+                check(screen)
+            }
+            showBroadcast(StreamState.Idle, StreamHealthSnapshot())
+            compose.onAllNodesWithContentDescription(strings.getString(R.string.hide_details)).onFirst().performClick()
             compose.onAllNodesWithContentDescription(strings.getString(R.string.settings)).onFirst().performClick()
             check("settings")
             for (section in SettingsSection.entries) {
@@ -114,12 +130,36 @@ class ScreenLayoutTest {
                 compose.onAllNodes(hasScrollAction() and hasAnyDescendant(title)).onFirst().performScrollToNode(title)
                 compose.onAllNodes(title).onFirst().performClick()
                 check(section.name.lowercase())
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                // Landscape keeps the list on screen beside the page.
+                if (!landscape) scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 compose.waitForIdle()
             }
         }
         assertEquals("", problems.distinct().joinToString("\n"))
     }
+
+    private fun showBroadcast(state: StreamState, health: StreamHealthSnapshot) {
+        val streamer = (RuntimeEnvironment.getApplication() as MoqApplication).session.streamer
+        ReflectionHelpers.getField<MutableStateFlow<StreamState>>(streamer, "_streamState").value = state
+        ReflectionHelpers.getField<MutableStateFlow<StreamHealthSnapshot>>(streamer, "_healthState").value = health
+    }
+
+    /** Long realistic values, because a short sample hides layout problems. */
+    private val live = StreamState.Live(
+        rttMs = 1_284, sendRateKbps = 12_345, bytesSentMb = 10_240.5, publishedFps = 59.9, videoBitrateBps = 8_000_000,
+        encoderName = "c2.qti.avc.encoder.low_latency", videoQueueDepth = 16, videoQueueAgeMs = 1_250, packetsLost = 98_765u,
+        phase = RelayConnectionPhase.PUBLISHING, reconnectCount = 12, endpointDraft = 18, encodedWidth = 1920,
+        encodedHeight = 1080, targetFps = 60, elapsedSeconds = 14_523
+    )
+    private val broadcastStates = listOf(
+        Triple("live", live, StreamHealthSnapshot(StreamHealthLevel.HEALTHY)),
+        Triple("live-warning", live, StreamHealthSnapshot(StreamHealthLevel.WARNING, setOf(StreamHealthReason.THERMAL))),
+        Triple("live-reconnecting", live.copy(phase = RelayConnectionPhase.RECONNECTING, rttMs = null, sendRateKbps = null, publishedFps = null),
+            StreamHealthSnapshot(StreamHealthLevel.RECOVERING, setOf(StreamHealthReason.RECONNECTING))),
+        Triple("recording-relay-failed", StreamState.Live(recordingOnly = true, elapsedSeconds = 14_523,
+            relayFailure = UiMessage(R.string.error_relay_timeout)), StreamHealthSnapshot()),
+        Triple("failed", StreamState.Error(UiMessage(R.string.error_relay_auth)), StreamHealthSnapshot())
+    )
 
     private fun inspect(screen: String): List<String> {
         val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
@@ -147,6 +187,14 @@ class ScreenLayoutTest {
                 (0 until result.lineCount).any(result::isLineEllipsized) || result.didOverflowHeight ||
                     result.multiParagraph.height > node.size.height + 2 * density
             }.forEach { found += "$screen: '${it.layoutInput.text}' is cut off" }
+            // A number or unit split across lines, such as "4:02:0" and "3", reads as a different value.
+            results.filter { result ->
+                val value = result.layoutInput.text.text
+                value.length <= 12 && value.any(Char::isDigit) && (1 until result.lineCount).any { line ->
+                    val start = result.getLineStart(line)
+                    value[start].code < 128 && !value[start].isWhitespace() && !value[start - 1].isWhitespace()
+                }
+            }.forEach { found += "$screen: '${it.layoutInput.text}' is split across lines" }
             node.children.forEach(::text)
         }
         compose.onAllNodes(isRoot()).fetchSemanticsNodes().forEach(::visit)

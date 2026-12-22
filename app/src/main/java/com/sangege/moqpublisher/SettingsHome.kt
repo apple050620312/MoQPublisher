@@ -3,6 +3,7 @@ package com.sangege.moqpublisher
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -43,8 +44,11 @@ internal enum class SettingsSection(
     ABOUT(SettingsGroup.APP, R.string.settings_about, Icons.Default.Info)
 }
 
+/** The settings list. Without a [summary] it is the compact side list, which marks the [selected] page. */
 @Composable
-internal fun SettingsHome(onOpen: (SettingsSection) -> Unit, summary: @Composable (SettingsSection) -> String) {
+internal fun SettingsHome(
+    summary: (@Composable (SettingsSection) -> String)? = null, selected: SettingsSection? = null, onOpen: (SettingsSection) -> Unit
+) {
     for (group in SettingsGroup.entries) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(group.title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp).semantics { heading() })
@@ -52,11 +56,15 @@ internal fun SettingsHome(onOpen: (SettingsSection) -> Unit, summary: @Composabl
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))) {
             for (section in SettingsSection.entries) if (section.group == group) ListItem(
                 headlineContent = { Text(stringResource(section.title)) },
-                supportingContent = { Text(summary(section), maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                supportingContent = summary?.let { { Text(it(section), maxLines = 3, overflow = TextOverflow.Ellipsis) } },
                 leadingContent = { Icon(section.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(role = Role.Button) { onOpen(section) }
+                trailingContent = if (summary == null) null else {
+                    { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }
+                },
+                colors = ListItemDefaults.colors(
+                    containerColor = if (section == selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
+                modifier = if (summary == null) Modifier.selectable(section == selected, role = Role.Tab) { onOpen(section) }
+                    else Modifier.clickable(role = Role.Button) { onOpen(section) }
             )
         }
     }

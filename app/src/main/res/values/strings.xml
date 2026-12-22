@@ -160,7 +160,7 @@
     <string name="stat_queue">Video queue</string>
     <string name="stat_lost">Packets lost</string>
     <string name="stat_codec">Codec / FPS</string>
-    <string name="stat_unavailable"></string>
+    <string name="stat_unavailable">—</string>
     <string name="value_ms">%1$d ms</string>
     <string name="value_mbps">%1$.2f Mbps</string>
     <string name="value_mb">%1$.2f MB</string>
