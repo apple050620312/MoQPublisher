@@ -80,8 +80,9 @@ internal class LocalRecordingManager(private val context: Context, private val d
     }
 
     private inner class RecordingWorker(private val segmentDurationUs: Long, private val audioExpected: Boolean) : Runnable {
+        // About 10 seconds of 60 FPS video and audio, enough to ride out a slow muxer or storage stall.
         // Always leave one slot for Stop, even if capture outpaces the disk.
-        private val events = ArrayBlockingQueue<Event>(241)
+        private val events = ArrayBlockingQueue<Event>(1_201)
         val finished = CountDownLatch(1)
         @Volatile var accepting = true
             private set
@@ -97,6 +98,9 @@ internal class LocalRecordingManager(private val context: Context, private val d
         fun offer(event: Event): Boolean = synchronized(events) {
             if (!accepting) return@synchronized false
             if (events.remainingCapacity() == 1) {
+                diagnostics.event("recording_overloaded", mapOf(
+                    "queued_video" to events.count { it is Event.Video }, "queued_audio" to events.count { it is Event.Audio }
+                ))
                 stop(UiMessage(R.string.recording_overloaded))
                 return@synchronized false
             }
@@ -309,13 +313,15 @@ internal class LocalRecordingManager(private val context: Context, private val d
     private class AacEncoder(channels: Int, val onFormat: (MediaFormat) -> Unit, val onSample: (AudioSample) -> Unit) {
         private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         private val info = MediaCodec.BufferInfo()
-        private var lastTimestampUs = 0L
+        private var endTimestampUs = 0L
+        private val batcher = PcmBatcher(channels, onBatch = ::submit)
 
         init {
             try {
                 val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, AudioSettings.SAMPLE_RATE, channels)
                 format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                 format.setInteger(MediaFormat.KEY_BIT_RATE, if (channels == 1) 96_000 else 128_000)
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, AudioSettings.SAMPLE_RATE / 10 * channels * 2)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
             } catch (error: Exception) {
@@ -324,19 +330,29 @@ internal class LocalRecordingManager(private val context: Context, private val d
             }
         }
 
-        fun encode(pcm: ByteArray, timestampUs: Long) {
-            val input = awaitInput("PCM")
-            val buffer = checkNotNull(codec.getInputBuffer(input))
-            buffer.clear()
-            buffer.put(pcm)
-            lastTimestampUs = timestampUs
-            codec.queueInputBuffer(input, 0, pcm.size, timestampUs, 0)
+        fun encode(pcm: ByteArray, timestampUs: Long) = batcher.add(pcm, timestampUs)
+
+        private fun submit(pcm: ByteArray, size: Int, timestampUs: Long) {
+            var offset = 0
+            while (offset < size) {
+                val input = awaitInput("PCM")
+                val buffer = checkNotNull(codec.getInputBuffer(input))
+                buffer.clear()
+                // Vendor codecs may offer less room than the requested maximum input size.
+                val count = minOf(size - offset, buffer.remaining())
+                check(count > 0) { "AAC encoder offered an empty input buffer" }
+                buffer.put(pcm, offset, count)
+                codec.queueInputBuffer(input, 0, count, timestampUs + batcher.durationUs(offset), 0)
+                offset += count
+            }
+            endTimestampUs = timestampUs + batcher.durationUs(size)
             drain()
         }
 
         fun finish() {
+            batcher.flush()
             val input = awaitInput("end of stream")
-            codec.queueInputBuffer(input, 0, 0, lastTimestampUs + 20_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            codec.queueInputBuffer(input, 0, 0, endTimestampUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             val deadline = SystemClock.elapsedRealtime() + STALL_TIMEOUT_MS
             while (SystemClock.elapsedRealtime() < deadline) {
                 if (drain(10_000)) return

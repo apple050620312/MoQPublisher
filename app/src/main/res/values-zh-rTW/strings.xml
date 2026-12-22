@@ -191,6 +191,8 @@
     <string name="diagnostics_save_failed">無法儲存診斷檔，請再試一次。</string>
     <string name="diagnostics_export_failed">無法建立診斷檔，請確認裝置儲存空間後重試。</string>
     <string name="diagnostics_share_failed">無法開啟分享，請改用「儲存檔案」。</string>
+    <string name="project_page">專案頁面</string>
+    <string name="project_page_open">在 GitHub 開啟</string>
     <string name="app_update_title">App 更新</string>
     <string name="app_update_description">從 GitHub Releases 檢查已簽署的 MoQ Publisher APK，下載後會先驗證 SHA-256 再安裝。</string>
     <string name="app_update_current">目前版本：%1$s</string>

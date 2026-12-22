@@ -4,6 +4,7 @@ package com.sangege.moqpublisher
 internal object AppUpdatePolicy {
     const val OWNER = "apple050620312"
     const val REPOSITORY = "MoQPublisher"
+    const val PROJECT_URL = "https://github.com/$OWNER/$REPOSITORY"
     const val API_URL = "https://api.github.com/repos/$OWNER/$REPOSITORY/releases/latest"
     const val APK_PREFIX = "MoQPublisher-"
     const val APK_SUFFIX = "-release.apk"

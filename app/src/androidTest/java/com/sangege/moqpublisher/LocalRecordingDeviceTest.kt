@@ -58,7 +58,9 @@ class LocalRecordingDeviceTest {
                     session.streamer.recordingState.first { it.active || it.error != null }
                 }
                 assertNull(session.streamer.recordingState.value.error)
-                delay(5_000L)
+                val seconds = InstrumentationRegistry.getArguments().getString("moqRecordSeconds")?.toLong() ?: 5L
+                delay(seconds * 1_000L)
+                assertNull(session.streamer.recordingState.value.error)
             } finally {
                 withContext(Dispatchers.Main) { session.stop(); session.overlay.save(previousOverlay) }
                 withTimeout(15_000L) { session.streamer.streamState.first { !it.isActive() } }

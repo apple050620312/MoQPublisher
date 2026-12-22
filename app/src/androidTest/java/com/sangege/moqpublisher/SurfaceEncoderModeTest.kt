@@ -58,6 +58,8 @@ class SurfaceEncoderModeTest {
         val relayUrl = InstrumentationRegistry.getArguments().getString("moqTestCameraRelayUrl")
         assumeTrue("Provide a local Draft 18 relay and subscribe to the empty broadcast name", relayUrl != null)
         val (codec, size, fps) = requestedMode()
+        val audio = InstrumentationRegistry.getArguments().getString("moqAudio") == "true"
+        val publishMs = InstrumentationRegistry.getArguments().getString("moqPublishSeconds")?.toLong()?.times(1_000L) ?: 6_000L
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as MoqApplication
         withTimeout(15_000L) { app.core.state.first { it.ready } }
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -68,7 +70,7 @@ class SurfaceEncoderModeTest {
                     relayUrl = checkNotNull(relayUrl),
                     streamPath = "",
                     tlsVerify = true,
-                    enableAudio = false,
+                    enableAudio = audio,
                     audioChannel = AudioChannel.MONO,
                     audioQuality = AudioQuality.STANDARD,
                     audioGainPercent = AudioSettings.DEFAULT_GAIN,
@@ -90,7 +92,10 @@ class SurfaceEncoderModeTest {
                 assertEquals(size.width, live.encodedWidth)
                 assertEquals(size.height, live.encodedHeight)
                 assertEquals(fps, live.targetFps)
-                delay(6_000L)
+                delay(publishMs)
+                // A slow emulator may report DEGRADED while it is still publishing.
+                val finalPhase = session.streamer.lifecycleState.value.phase
+                assertTrue("phase=$finalPhase", finalPhase == BroadcastPhase.PUBLISHING || finalPhase == BroadcastPhase.DEGRADED)
             } finally {
                 withContext(Dispatchers.Main) { session.stop() }
                 withTimeout(10_000L) { session.streamer.streamState.first { !it.isActive() } }

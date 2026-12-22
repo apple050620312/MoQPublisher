@@ -206,6 +206,8 @@
     <string name="diagnostics_save_failed">Could not save diagnostics. Please try again.</string>
     <string name="diagnostics_export_failed">Could not create diagnostics. Check device storage and try again.</string>
     <string name="diagnostics_share_failed">Could not open sharing. Use Save file instead.</string>
+    <string name="project_page">Project page</string>
+    <string name="project_page_open">Open on GitHub</string>
     <string name="app_update_title">App update</string>
     <string name="app_update_description">Checks GitHub Releases for a signed MoQ Publisher APK. Downloads are verified with SHA-256 before installation.</string>
     <string name="app_update_current">Installed version: %1$s</string>

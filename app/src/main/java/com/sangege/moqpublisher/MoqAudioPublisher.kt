@@ -1,9 +1,15 @@
 package com.sangege.moqpublisher
 
 import dev.moq.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.moq.MoqContainer
+import java.util.concurrent.TimeoutException
+
+/** Reports a slow codec as an ordinary failure. A coroutine timeout is a cancellation, which media recovery ignores. */
+internal suspend fun <T : Any> awaitLocalAudio(timeoutMs: Long, block: suspend CoroutineScope.() -> T): T =
+    withTimeoutOrNull(timeoutMs, block) ?: throw TimeoutException("Local Opus encoder did not respond within $timeoutMs ms")
 
 /**
  * Keep the bundled Opus encoder, but publish several packets on each QUIC stream.
@@ -38,7 +44,7 @@ internal class MoqAudioPublisher private constructor(
         encoder.write(AudioFrame(packet.timestampUs.toULong(), packet.data))
         // One complete 20 ms PCM input always produces one Opus packet. A local
         // subscription has no network wait; bound the wait if the core fails.
-        val frame = withTimeout(READ_TIMEOUT_MS) {
+        val frame = awaitLocalAudio(READ_TIMEOUT_MS) {
             var frame = checkNotNull(packets.next()) { "Local Opus track ended" }
             // The byte-oriented FFI consumer exposes the epoch's empty marker.
             // The outgoing track has already received its own discontinuity.
@@ -107,7 +113,7 @@ internal class MoqAudioPublisher private constructor(
                 }
                 val activeSource = local.consume().also { source = it }
                 val (head, subscription) = runBlocking {
-                    withTimeout(READ_TIMEOUT_MS) {
+                    awaitLocalAudio(READ_TIMEOUT_MS) {
                         val config = activeSource.subscribeCatalog().use { catalog ->
                             checkNotNull(catalog.next()?.audio?.get(trackName)) { "Missing Opus catalog" }
                         }

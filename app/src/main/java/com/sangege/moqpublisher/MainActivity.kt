@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -1339,6 +1340,7 @@ internal fun SettingsScreen(
                 SupportingText(stringResource(R.string.app_update_managed))
             }
             CoreStatusCard(coreState, onCoreCheck)
+            ProjectLinkCard()
             diagnostics()
         }
         }
@@ -1772,6 +1774,18 @@ private fun presetDisplayName(preset: StreamPreset): String = stringResource(whe
     "high_fps" -> R.string.preset_high_fps
     else -> R.string.preset_custom
 })
+
+@Composable
+private fun ProjectLinkCard() {
+    val uriHandler = LocalUriHandler.current
+    // The address stays readable because a device without a browser cannot open it.
+    SettingCard(stringResource(R.string.project_page), AppUpdatePolicy.PROJECT_URL) {
+        OutlinedButton(
+            onClick = { runCatching { uriHandler.openUri(AppUpdatePolicy.PROJECT_URL) } },
+            modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small
+        ) { Text(stringResource(R.string.project_page_open)) }
+    }
+}
 
 @Composable
 private fun AppUpdateCard(
