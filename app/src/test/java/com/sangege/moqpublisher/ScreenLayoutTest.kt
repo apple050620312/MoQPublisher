@@ -30,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +93,68 @@ class ScreenLayoutTest {
     @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
     fun landscapeChineseLargeText() = audit("land-zh-large", AppTheme.LIGHT, AppLanguage.TRADITIONAL_CHINESE, 1.8f)
 
+    /** Fixed positions let a broadcaster press Stop without looking, and chat must leave every control reachable. */
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun landscapeControlsStayInPlace() = checkLandscapeControls("land-controls")
+
+    @Test @Config(qualifiers = "w640dp-h320dp-land-xhdpi")
+    fun smallLandscapeControlsStayInPlace() = checkLandscapeControls("land-controls-small")
+
+    private fun checkLandscapeControls(name: String) {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("moq_stream_prefs", Context.MODE_PRIVATE).edit()
+            .putString("app_language", AppLanguage.ENGLISH.name).putBoolean("chat_twitch_enabled", true).commit()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun bounds(label: Int) =
+                compose.onAllNodesWithContentDescription(app.getString(label)).onFirst().fetchSemanticsNode().boundsInRoot
+            fun checkOverlap(screen: String) {
+                val controls = mutableListOf<SemanticsNode>()
+                // A slider thumb may reach a few dp past its track.
+                val touchMargin = 4 * app.resources.displayMetrics.density
+                fun visit(node: SemanticsNode) {
+                    if (node.config.getOrNull(SemanticsActions.OnClick) != null || node.config.getOrNull(SemanticsActions.SetProgress) != null) {
+                        controls += node
+                    }
+                    node.children.forEach(::visit)
+                }
+                visit(compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode())
+                for ((index, first) in controls.withIndex()) for (second in controls.drop(index + 1)) {
+                    assertFalse("$name/$screen: ${first.config} overlaps ${second.config}", first.boundsInRoot.deflate(touchMargin).overlaps(second.boundsInRoot.deflate(touchMargin)))
+                }
+            }
+            compose.waitForIdle()
+            setCamera(scenario, CameraControlState(attached = true, hasFlashUnit = true, zoomRatio = 1.5f, maxZoomRatio = 8f))
+            compose.waitForIdle()
+            val start = bounds(R.string.start_broadcast)
+            val settings = bounds(R.string.settings)
+            snapshot(scenario, "$name-idle")
+            checkOverlap("idle")
+            showBroadcast(live, StreamHealthSnapshot(StreamHealthLevel.HEALTHY), AudioCaptureStatus(AudioChannel.MONO, AudioChannel.MONO, 100))
+            compose.waitForIdle()
+            assertEquals(start, bounds(R.string.stop_broadcast))
+            snapshot(scenario, "$name-live")
+            checkOverlap("live")
+            compose.onAllNodesWithContentDescription(app.getString(R.string.show_details)).onFirst().performClick()
+            compose.waitForIdle()
+            assertEquals(start, bounds(R.string.stop_broadcast))
+            assertEquals(settings, bounds(R.string.settings))
+            snapshot(scenario, "$name-details")
+        }
+    }
+
+    private fun setCamera(scenario: ActivityScenario<MainActivity>, state: CameraControlState) = scenario.onActivity {
+        val controls = ViewModelProvider(it)[MainViewModel::class.java].cameraControls
+        ReflectionHelpers.getField<MutableStateFlow<CameraControlState>>(controls, "_state").value = state
+    }
+
+    private fun snapshot(scenario: ActivityScenario<MainActivity>, name: String) = scenario.onActivity { activity ->
+        val view = activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        val file = File("build/ui-snapshots/$name.png").apply { parentFile!!.mkdirs() }
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     private fun audit(name: String, theme: AppTheme, language: AppLanguage, fontScale: Float) {
         val app = RuntimeEnvironment.getApplication()
         RuntimeEnvironment.setFontScale(fontScale)
@@ -106,13 +169,7 @@ class ScreenLayoutTest {
             fun check(screen: String) {
                 compose.waitForIdle()
                 problems += inspect("$name/$screen")
-                scenario.onActivity { activity ->
-                    val view = activity.window.decorView
-                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                    view.draw(Canvas(bitmap))
-                    val file = File("build/ui-snapshots/$name-$screen.png").apply { parentFile!!.mkdirs() }
-                    file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
+                snapshot(scenario, "$name-$screen")
             }
             check("main")
             val details = strings.getString(R.string.show_details)
@@ -138,10 +195,11 @@ class ScreenLayoutTest {
         assertEquals("", problems.distinct().joinToString("\n"))
     }
 
-    private fun showBroadcast(state: StreamState, health: StreamHealthSnapshot) {
+    private fun showBroadcast(state: StreamState, health: StreamHealthSnapshot, audio: AudioCaptureStatus? = null) {
         val streamer = (RuntimeEnvironment.getApplication() as MoqApplication).session.streamer
         ReflectionHelpers.getField<MutableStateFlow<StreamState>>(streamer, "_streamState").value = state
         ReflectionHelpers.getField<MutableStateFlow<StreamHealthSnapshot>>(streamer, "_healthState").value = health
+        ReflectionHelpers.getField<MutableStateFlow<AudioCaptureStatus?>>(streamer, "_audioCaptureStatus").value = audio
     }
 
     /** Long realistic values, because a short sample hides layout problems. */

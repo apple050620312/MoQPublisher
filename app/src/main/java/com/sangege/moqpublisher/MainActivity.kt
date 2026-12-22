@@ -19,7 +19,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.animation.animateColorAsState
@@ -41,13 +40,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -62,9 +58,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -617,131 +611,60 @@ private fun CameraLandscapeControls(
     onOpenSettings: () -> Unit,
     chatOverlay: @Composable (Modifier, Dp) -> Unit
 ) {
-    // The narrow camera rails stay in place when the separate details panel opens.
-    // All overlays share the same PreviewView, keeping the camera session bound.
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp)) {
-        val detailsWidth = (maxWidth * 0.32f).coerceIn(220.dp, 280.dp).coerceAtMost(maxWidth * 0.42f)
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(
-                modifier = Modifier.width(56.dp).fillMaxHeight(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), tonalElevation = 4.dp
-            ) {
+    // Laid out like a camera app: read on the left, act with the right thumb, adjust the lens along the bottom.
+    // Nothing on the rail moves when the details open or the broadcast starts.
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(96.dp).background(HudScrim))
+        Box(Modifier.align(AbsoluteAlignment.CenterRight).fillMaxHeight().width(128.dp).background(HudRailScrim))
+        Row(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                // Chat and the lens bar keep the bottom; long notices scroll above them.
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    IconButton(onClick = viewModel::toggleCamera) {
-                        Icon(Icons.Default.FlipCameraAndroid, contentDescription = stringResource(R.string.switch_camera))
-                    }
-                    IconButton(onClick = cameraControls::focusCenter, enabled = cameraControlState.attached) {
-                        Icon(Icons.Default.CenterFocusStrong, contentDescription = stringResource(R.string.focus_center))
-                    }
-                    if (cameraControlState.hasFlashUnit) IconToggleButton(
-                        checked = cameraControlState.torchEnabled,
-                        onCheckedChange = { cameraControls.toggleTorch() },
-                        enabled = cameraControlState.attached
-                    ) {
-                        Icon(
-                            if (cameraControlState.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                            contentDescription = stringResource(R.string.toggle_flashlight)
-                        )
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
-                    }
-                    IconButton(onClick = onToggleDetails) {
-                        Icon(
-                            if (showDetails) Icons.Default.ChevronLeft else Icons.Default.ChevronRight,
-                            contentDescription = stringResource(if (showDetails) R.string.hide_details else R.string.show_details)
-                        )
-                    }
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(96.dp).clip(MaterialTheme.shapes.medium).background(HudScrim))
-                chatOverlay(Modifier.align(AbsoluteAlignment.BottomLeft), 140.dp)
-                Column(
-                    Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally
+                    Modifier.weight(1f, fill = false).widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StreamHudStatus(state, codec, resolution, fps)
                     StageNotices(viewModel, state, configurationError)
                 }
-            }
-            if (showDetails) {
-                CameraDetailsSidePanel(
-                    viewModel, state, relay, path, codec, resolution, fps, audio,
-                    Modifier.width(detailsWidth).fillMaxHeight()
-                )
-            }
-            Surface(
-                modifier = Modifier.width(64.dp).fillMaxHeight(),
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), tonalElevation = 4.dp
-            ) {
-                // Do not wrap a vertical slider in verticalScroll: that would compete
-                // with zoom drags. Only the camera actions and details panels scroll.
-                Column(
-                    Modifier.fillMaxSize().padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CameraVerticalZoomControls(cameraControls, cameraControlState, Modifier.weight(1f))
-                    val recording by viewModel.recordingPreferences.collectAsState()
-                    if (state is StreamState.Live && audio != null) MuteButton(viewModel)
-                    BroadcastButton(state, onToggleBroadcast, compact = true, recordOnly = !recording.mode.publishes)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chatOverlay(Modifier, 140.dp)
+                    BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
+                        // Chat plus open details can leave no room; pinch and tap still work on the preview.
+                        val showSlider = maxWidth >= 320.dp
+                        if (maxWidth >= 216.dp) Surface(
+                            Modifier.widthIn(max = 420.dp), shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), tonalElevation = 4.dp
+                        ) {
+                            Box(Modifier.padding(horizontal = 4.dp)) { CameraControlBar(cameraControls, cameraControlState, compact = true, showSlider) }
+                        }
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CameraVerticalZoomControls(cameraControls: CameraControlHandle, state: CameraControlState, modifier: Modifier = Modifier) {
-    val enabled = state.attached && state.maxZoomRatio > state.minZoomRatio
-    val zoomLabel = stringResource(R.string.zoom)
-    val zoomValue = stringResource(R.string.zoom_value, state.zoomRatio)
-    val resetLabel = stringResource(R.string.reset_zoom)
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        CameraExposureControl(cameraControls, state)
-        TextButton(
-            onClick = cameraControls::resetZoom, enabled = enabled,
-            contentPadding = PaddingValues(2.dp),
-            modifier = Modifier.size(48.dp).semantics {
-                contentDescription = resetLabel
-                stateDescription = zoomValue
-            }
-        ) {
-            // The rail is only 48 dp wide, so a large system font shrinks to keep the whole value visible.
-            Text(zoomValue, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
-                autoSize = TextAutoSize.StepBased(8.sp, MaterialTheme.typography.labelMedium.fontSize))
-        }
-        Layout(
-            modifier = Modifier.weight(1f).width(48.dp),
-            content = {
-                // A left-to-right slider rotated counterclockwise increases upward
-                // in every app language, including when following an RTL system.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Slider(
-                        value = state.zoomRatio,
-                        onValueChange = cameraControls::setZoomRatio,
-                        valueRange = state.minZoomRatio..state.maxZoomRatio,
-                        enabled = enabled,
-                        modifier = Modifier.rotate(-90f).semantics { contentDescription = zoomLabel }
-                    )
+            if (showDetails) CameraDetailsSidePanel(
+                viewModel, state, relay, path, codec, resolution, fps, audio, Modifier.width(280.dp).fillMaxHeight()
+            )
+            Box(Modifier.width(64.dp).fillMaxHeight()) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    Column(Modifier.align(Alignment.TopCenter)) {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
+                        }
+                        IconButton(onClick = viewModel::toggleCamera) {
+                            Icon(Icons.Default.FlipCameraAndroid, contentDescription = stringResource(R.string.switch_camera))
+                        }
+                    }
+                    Column(Modifier.align(Alignment.BottomCenter)) {
+                        if (state is StreamState.Live && audio != null) MuteButton(viewModel)
+                        IconButton(onClick = onToggleDetails) {
+                            Icon(if (showDetails) Icons.Default.ChevronRight else Icons.Default.BarChart,
+                                contentDescription = stringResource(if (showDetails) R.string.hide_details else R.string.show_details))
+                        }
+                    }
                 }
-            }
-        ) { measurables, constraints ->
-            // Swap measured dimensions as well as rotating the drawing, keeping
-            // the slider's touch and accessibility bounds inside the narrow rail.
-            val slider = measurables.single().measure(Constraints(
-                minWidth = constraints.minHeight, maxWidth = constraints.maxHeight,
-                minHeight = constraints.minWidth, maxHeight = constraints.maxWidth
-            ))
-            layout(slider.height, slider.width) {
-                slider.place((slider.height - slider.width) / 2, (slider.width - slider.height) / 2)
+                val recording by viewModel.recordingPreferences.collectAsState()
+                BroadcastButton(state, onToggleBroadcast, Modifier.align(Alignment.Center).size(64.dp),
+                    compact = true, recordOnly = !recording.mode.publishes)
             }
         }
     }
@@ -848,25 +771,29 @@ private fun BoxScope.CameraPortraitControls(
 }
 
 @Composable
-private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraControlState) {
+private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraControlState, compact: Boolean = false, showSlider: Boolean = true) {
     val zoomEnabled = state.attached && state.maxZoomRatio > state.minZoomRatio
     val zoomLabel = stringResource(R.string.zoom)
     val zoomValue = stringResource(R.string.zoom_value, state.zoomRatio)
     val resetLabel = stringResource(R.string.reset_zoom)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(if (compact) Modifier else Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         CameraExposureControl(cameraControls, state)
         IconButton(onClick = cameraControls::focusCenter, enabled = state.attached) {
             Icon(Icons.Default.CenterFocusStrong, contentDescription = stringResource(R.string.focus_center))
         }
+        if (compact && state.hasFlashUnit) IconButton(onClick = cameraControls::toggleTorch, enabled = state.attached) {
+            Icon(if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                contentDescription = stringResource(R.string.toggle_flashlight))
+        }
         // A fixed-focal camera has nothing to zoom; explain the gestures instead of showing dead controls.
         if (!zoomEnabled) {
-            SupportingText(stringResource(R.string.tap_to_focus_short), Modifier.weight(1f))
+            SupportingText(stringResource(R.string.tap_to_focus_short), Modifier.weight(1f, fill = !compact).padding(end = 12.dp))
             return@Row
         }
-        IconButton(onClick = { cameraControls.zoomBy(-0.5f) }) {
+        if (!compact) IconButton(onClick = { cameraControls.zoomBy(-0.5f) }) {
             Icon(Icons.Default.ZoomOut, contentDescription = stringResource(R.string.zoom_out))
         }
-        Slider(
+        if (showSlider) Slider(
             value = state.zoomRatio,
             onValueChange = cameraControls::setZoomRatio,
             valueRange = state.minZoomRatio..state.maxZoomRatio,
@@ -880,9 +807,11 @@ private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraC
                 stateDescription = zoomValue
             }
         ) {
-            Text(zoomValue, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            // The button is only 48 dp wide, so a large system font shrinks to keep the whole value visible.
+            Text(zoomValue, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(8.sp, MaterialTheme.typography.labelMedium.fontSize))
         }
-        IconButton(onClick = { cameraControls.zoomBy(0.5f) }) {
+        if (!compact) IconButton(onClick = { cameraControls.zoomBy(0.5f) }) {
             Icon(Icons.Default.ZoomIn, contentDescription = stringResource(R.string.zoom_in))
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 
 /** Keeps white status text and icons readable over a bright camera picture in either app theme. */
 internal val HudScrim = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))
+internal val HudRailScrim = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)))
 
 /** Always-visible status. Only measured values are shown while live; idle shows what Start would use. */
 @Composable
