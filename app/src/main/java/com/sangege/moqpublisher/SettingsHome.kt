@@ -52,7 +52,7 @@ internal fun SettingsHome(onOpen: (SettingsSection) -> Unit, summary: @Composabl
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))) {
             for (section in SettingsSection.entries) if (section.group == group) ListItem(
                 headlineContent = { Text(stringResource(section.title)) },
-                supportingContent = { Text(summary(section), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = { Text(summary(section), maxLines = 3, overflow = TextOverflow.Ellipsis) },
                 leadingContent = { Icon(section.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),

@@ -19,6 +19,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
@@ -657,6 +660,7 @@ private fun CameraLandscapeControls(
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(96.dp).clip(MaterialTheme.shapes.medium).background(HudScrim))
                 chatOverlay(Modifier.align(AbsoluteAlignment.BottomLeft), 140.dp)
                 Column(
                     Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp),
@@ -710,7 +714,9 @@ private fun CameraVerticalZoomControls(cameraControls: CameraControlHandle, stat
                 stateDescription = zoomValue
             }
         ) {
-            Text(zoomValue, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            // The rail is only 48 dp wide, so a large system font shrinks to keep the whole value visible.
+            Text(zoomValue, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(8.sp, MaterialTheme.typography.labelMedium.fontSize))
         }
         Layout(
             modifier = Modifier.weight(1f).width(48.dp),

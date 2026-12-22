@@ -37,7 +37,7 @@ internal fun StreamHudStatus(state: StreamState, codec: String, resolution: Size
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         StreamStateBadge(state, duration)
         if (summary.isNotEmpty()) Text(
-            summary, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            summary, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelMedium.copy(shadow = Shadow(Color.Black, Offset(0f, 1f), 4f))
         )
     }
