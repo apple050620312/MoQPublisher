@@ -43,6 +43,8 @@ flowchart LR
 - 遠端存取由 BroadcastSession 啟用，在區域 IPv4 位址接受單一 TLS 用戶端。每次配對使用新的 Android Keystore 證書和隨機憑證。桌面程式先比對證書 SHA-256 才送憑證。手機可授權查看或控制，控制命令同時檢查配對授權與場次。撤銷或停止場次會關閉監聽與用戶端連線。
 - 疊圖在背景產生位圖，靜態內容只在設定改變時更新，時鐘與計時每秒更新。EGL 執行緒上傳最新位圖並把同一紋理合成到預覽與編碼輸出。開啟疊圖時預覽顯示完整輸出構圖，觸控對焦依實際預覽位置換算。
 - `SurfaceVideoEncoder` 封裝 MediaCodec，是唯一的影像編碼路徑，輸出在 callback 執行緒排入有上限的 `VideoPublishQueue`。`AnnexB` 就地解析 NAL 邊界，已正規化的 delta 影格直接轉交，不再複製。
+- `CameraHud` 在直向與橫向共用同一個狀態膠囊、即時數據與通知堆疊。設定錯誤、Relay 失敗與健康警告依序排列，不會互相覆蓋。靜音鍵在繪圖階段讀取音量，不觸發重組。
+- `SettingsHome` 以 `SettingsSection` 定義設定分類與順序，`SettingsScreen` 一次只組合一個分類頁。新增設定時放入對應分類，並標示直播中是否鎖定。
 - `DiagnosticWriter` 以單一背景執行緒依序遮蔽並寫入診斷事件，相機、GPU、編碼、音訊與主執行緒只排入佇列。佇列上限 512 筆，寫入跟不上時丟棄新事件並記錄 `diagnostic_events_dropped`。匯出前會等待佇列寫完，未捕捉的例外會記錄為 `uncaught_exception`。
 - `MoqStreamer` 擁有 MoQ session、重連、影片／音訊 publisher、時間戳、動態碼率與 relay 統計。相機及 AudioRecord callback 不直接執行阻塞的 MoQ 寫入。
 - `LocalRecordingManager` 使用獨立 bounded queue 和 worker，沿用已編碼的 H.264／H.265 影像，另外以 AAC encoder 將 PCM 轉成 MP4 音訊。每個分段從關鍵影格開始，磁碟低於安全門檻或 MediaMuxer 失敗只停止錄影，並保留 MoQ 直播。

@@ -19,7 +19,7 @@ internal fun VideoPerformanceInfo(viewModel: MainViewModel) {
     val camera by viewModel.cameraCaptureStatus.collectAsState()
     val locale = LocalConfiguration.current.locales[0]
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        (state as? StreamState.Live)?.let { live ->
+        (state as? StreamState.Live)?.takeUnless { it.recordingOnly }?.let { live ->
             val fps = live.publishedFps?.let { String.format(locale, "%.1f", it) } ?: stringResource(R.string.stat_unavailable)
             val bitrate = live.videoBitrateBps?.let { String.format(locale, "%.1f", it / 1_000_000.0) } ?: stringResource(R.string.stat_unavailable)
             Text(stringResource(R.string.performance_summary, fps, targetFps, bitrate), style = MaterialTheme.typography.bodySmall)

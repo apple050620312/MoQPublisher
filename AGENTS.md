@@ -1350,3 +1350,12 @@ P0 > P1 > P2
 - 主播介面使用獨立安全視窗顯示訊息，螢幕來源及投影授權期間隱藏。連線由前景介面管理，與 MoQ 傳輸和錄影管線獨立。Streamer.bot 密碼使用既有 Android Keystore 儲存。
 - 239 項 JVM 測試通過，Release、Offline、Android Test APK 與 lint（0 errors）驗證通過。Android 36 模擬器確認 Twitch 公開頻道可透過 TLS 加入、Streamer.bot 的本機 WebSocket 認證與重連、繁中收合操作及安全視窗旗標。簽署版已覆蓋安裝並確認直橫向位置。尚未在實體手機與使用者的 Streamer.bot 桌面環境測試。
 - Release APK SHA-256 為 `02cb2afa1877a9e440dd5d1b0ab9b15525514090fbae86780940db188f35b34a`，Offline APK 為 `5045020a65733d7a99b90f1b0981c389ceca27eb1211d9dc2d878ea33cfed197`。
+
+### 2026-12-22
+
+- 效能：Annex B 改為就地解析，已正規化的 delta 影格不再複製。診斷遮蔽與寫檔移到單一背景執行緒，佇列上限 512 筆，匯出前寫完並記錄未捕捉例外。GL location 只查詢一次，電量、熱度與記憶體每 5 秒讀取一次，相機解析度查詢移出主執行緒，每秒統計不再重組整個設定頁。移除無法到達的 CPU 編碼路徑與 `camera-view` 相依性。
+- 可靠性：修正前景通知的健康警告每秒被一般狀態覆蓋的問題。AAC 編碼器忙碌時改為在 2 秒內邊取出輸出邊重試，不再因單次 20 ms 逾時結束錄影。
+- UI：主畫面固定顯示狀態、時間、碼率、FPS 與 RTT，靜音與停止固定在操作列。收合時也會顯示失敗原因，警告不再遮住按鈕。設定改為分類首頁與子頁，錄影模式即選即存，刪除預設前先確認。
+- 效能批次驗證：`testDebugUnitTest` 241 項通過，`assembleRelease`、`assembleOffline`、`lintRelease`（0 errors）通過。Android 36 模擬器執行裝置測試通過（部分項目需外部參數而略過），新增的 `LocalRecordingDeviceTest` 會錄下相機、疊圖與 AAC 後解碼。H.264 720p30／1080p60 與 H.265 720p30 可產生關鍵影格。
+- UI 批次驗證：`testDebugUnitTest` 244 項、`assembleRelease`、`assembleDebugAndroidTest`、`lintRelease`（0 errors）通過。模擬器確認直向、橫向、錄影中與錯誤狀態。淺色主題、英文、大字級與螢幕閱讀器尚未目視確認，UI 修改後也未重跑裝置測試。
+- 待查：UI 版本在模擬器透過介面只錄影兩次，約 5 至 20 秒後都以「處理跟不上」停止，當時系統正在置換記憶體並以軟體繪圖，尚未排除 AAC 處理速度問題，需以實體手機長時間錄影確認。實體手機、Relay 與 OBS 尚未驗證。版本維持 `1.0.52`，未建立 Release。

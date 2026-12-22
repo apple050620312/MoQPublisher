@@ -41,8 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -148,12 +146,12 @@ fun MainScreen(viewModel: MainViewModel) {
     val streamStateHolder = viewModel.streamState.collectAsState()
     val active by remember { derivedStateOf { streamStateHolder.value.isActive() } }
     val live by remember { derivedStateOf { streamStateHolder.value is StreamState.Live } }
+    val recordingOnly by remember { derivedStateOf { (streamStateHolder.value as? StreamState.Live)?.recordingOnly == true } }
     val canVerifyRemoteMedia by remember { derivedStateOf { streamStateHolder.value.canVerifyRemoteMedia() } }
     val broadcastLifecycle by viewModel.broadcastLifecycle.collectAsState()
     val configurationError by viewModel.configurationError.collectAsState()
     val coreState by viewModel.coreState.collectAsState()
     val appUpdateState by viewModel.appUpdateState.collectAsState()
-    val streamHealth by viewModel.streamHealth.collectAsState()
     val recordingPreferences by viewModel.recordingPreferences.collectAsState()
     val recordingState by viewModel.recordingState.collectAsState()
     val screenCaptureState by viewModel.screenCaptureState.collectAsState()
@@ -451,6 +449,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         chatLocalPermission = it
                     }
                 },
+                diagnostics = { DiagnosticsExportButton(viewModel, Modifier.fillMaxWidth().heightIn(min = 48.dp)) },
                 coreState = coreState, onCoreCheck = viewModel::checkCoreUpdates,
                 appUpdateState = appUpdateState, onAppUpdateCheck = viewModel::checkAppUpdates,
                 onAppUpdateDownload = viewModel::downloadAppUpdate, onAppUpdateInstall = installAppUpdate,
@@ -462,23 +461,19 @@ fun MainScreen(viewModel: MainViewModel) {
             stopGeneration == broadcastLifecycle.generation) {
             AlertDialog(
                 onDismissRequest = { stopConfirmationGeneration = null },
-                title = { Text(stringResource(R.string.confirm_stop_title)) },
+                title = { Text(stringResource(if (recordingOnly) R.string.confirm_stop_recording_title else R.string.confirm_stop_title)) },
                 confirmButton = {
                     TextButton(onClick = {
                         stopConfirmationGeneration = null
                         if (stopGeneration == viewModel.broadcastLifecycle.value.generation) viewModel.stopBroadcast()
-                    }) { Text(stringResource(R.string.stop_broadcast)) }
+                    }) {
+                        Text(stringResource(if (recordingOnly) R.string.stop_recording else R.string.stop_broadcast),
+                            color = MaterialTheme.colorScheme.error)
+                    }
                 },
                 dismissButton = {
                     TextButton(onClick = { stopConfirmationGeneration = null }) { Text(stringResource(R.string.cancel)) }
                 }
-            )
-        }
-        if (!showSettings && streamHealth.level != StreamHealthLevel.IDLE && streamHealth.level != StreamHealthLevel.HEALTHY) {
-            StreamHealthNotice(
-                snapshot = streamHealth,
-                modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp)
             )
         }
         updateReminder?.takeIf { isResumed && !pendingInstallPermission && !preparingAppInstall }?.let { reminder ->
@@ -511,34 +506,6 @@ fun MainScreen(viewModel: MainViewModel) {
             )
         }
     }
-}
-
-@Composable
-private fun StreamHealthNotice(snapshot: StreamHealthSnapshot, modifier: Modifier = Modifier) {
-    val message = when {
-        StreamHealthReason.RECONNECTING in snapshot.reasons -> R.string.health_reconnecting
-        StreamHealthReason.GPU_STALLED in snapshot.reasons -> R.string.health_gpu_stalled
-        StreamHealthReason.ENCODER_STALLED in snapshot.reasons -> R.string.health_encoder_stalled
-        StreamHealthReason.PUBLISH_STALLED in snapshot.reasons -> R.string.health_publish_stalled
-        StreamHealthReason.CAMERA_STALLED in snapshot.reasons -> R.string.health_camera_stalled
-        StreamHealthReason.AUDIO_STALLED in snapshot.reasons -> R.string.health_audio_stalled
-        StreamHealthReason.AUDIO_PUBLISH_STALLED in snapshot.reasons -> R.string.health_audio_publish_stalled
-        StreamHealthReason.LOW_FPS in snapshot.reasons -> R.string.health_low_fps
-        StreamHealthReason.QUEUE_PRESSURE in snapshot.reasons -> R.string.health_queue_pressure
-        StreamHealthReason.THERMAL in snapshot.reasons -> R.string.health_thermal
-        StreamHealthReason.LOW_BATTERY in snapshot.reasons -> R.string.health_low_battery
-        StreamHealthReason.MEMORY_PRESSURE in snapshot.reasons -> R.string.health_memory_pressure
-        StreamHealthReason.CPU_PRESSURE in snapshot.reasons -> R.string.health_cpu_pressure
-        snapshot.level == StreamHealthLevel.RECOVERING -> R.string.health_recovering
-        snapshot.level == StreamHealthLevel.CRITICAL -> R.string.health_critical
-        else -> R.string.health_warning
-    }
-    StatusNotice(
-        message = stringResource(message),
-        error = snapshot.level == StreamHealthLevel.CRITICAL,
-        loading = snapshot.level == StreamHealthLevel.RECOVERING || StreamHealthReason.RECONNECTING in snapshot.reasons,
-        modifier = modifier
-    )
 }
 
 @Composable
@@ -611,25 +578,17 @@ private fun CameraStage(
         CameraPreview(
             viewModel = viewModel, modifier = Modifier.fillMaxSize()
         )
-        if ((streamState as? StreamState.Live)?.phase == RelayConnectionPhase.PUBLISHING && !wideLayout) {
-            LiveTag(Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(16.dp))
-        }
         if (wideLayout) {
             CameraLandscapeControls(
                 viewModel, streamState, configurationError, relay, path, codec, targetResolution, fps,
                 audioCaptureStatus, cameraControls, cameraControlState, showDetails,
                 onToggleBroadcast, onToggleDetails, onOpenSettings, chatOverlay
             )
-        } else if (showDetails) {
-            CameraDetailsBottomPanel(
-                viewModel, streamState, configurationError, relay, path, codec, targetResolution, fps,
-                audioCaptureStatus, cameraControls, cameraControlState, onToggleBroadcast, onToggleDetails, onOpenSettings, chatOverlay
-            )
         } else {
-            val recording by viewModel.recordingPreferences.collectAsState()
-            CameraOnlyControls(
-                streamState, configurationError, cameraControls, cameraControlState, onToggleBroadcast,
-                onToggleDetails, onOpenSettings, viewModel::toggleCamera, !recording.mode.publishes, chatOverlay
+            CameraPortraitControls(
+                viewModel, streamState, configurationError, relay, path, codec, targetResolution, fps,
+                audioCaptureStatus, cameraControls, cameraControlState, showDetails,
+                onToggleBroadcast, onToggleDetails, onOpenSettings, chatOverlay
             )
         }
     }
@@ -675,14 +634,14 @@ private fun CameraLandscapeControls(
                     IconButton(onClick = cameraControls::focusCenter, enabled = cameraControlState.attached) {
                         Icon(Icons.Default.CenterFocusStrong, contentDescription = stringResource(R.string.focus_center))
                     }
-                    IconToggleButton(
+                    if (cameraControlState.hasFlashUnit) IconToggleButton(
                         checked = cameraControlState.torchEnabled,
                         onCheckedChange = { cameraControls.toggleTorch() },
-                        enabled = cameraControlState.attached && cameraControlState.hasFlashUnit
+                        enabled = cameraControlState.attached
                     ) {
                         Icon(
                             if (cameraControlState.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                            contentDescription = stringResource(if (cameraControlState.hasFlashUnit) R.string.toggle_flashlight else R.string.flashlight_unavailable)
+                            contentDescription = stringResource(R.string.toggle_flashlight)
                         )
                     }
                     IconButton(onClick = onOpenSettings) {
@@ -698,11 +657,17 @@ private fun CameraLandscapeControls(
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 chatOverlay(Modifier.align(AbsoluteAlignment.BottomLeft), 140.dp)
+                Column(
+                    Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    StreamHudStatus(state, codec, resolution, fps)
+                    StageNotices(viewModel, state, configurationError)
+                }
             }
             if (showDetails) {
                 CameraDetailsSidePanel(
-                    viewModel, state, configurationError, relay, path, codec, resolution, fps,
-                    audio, onToggleBroadcast,
+                    viewModel, state, relay, path, codec, resolution, fps, audio,
                     Modifier.width(detailsWidth).fillMaxHeight()
                 )
             }
@@ -720,16 +685,9 @@ private fun CameraLandscapeControls(
                 ) {
                     CameraVerticalZoomControls(cameraControls, cameraControlState, Modifier.weight(1f))
                     val recording by viewModel.recordingPreferences.collectAsState()
+                    if (state is StreamState.Live && audio != null) MuteButton(viewModel)
                     BroadcastButton(state, onToggleBroadcast, compact = true, recordOnly = !recording.mode.publishes)
                 }
-            }
-        }
-        if (!showDetails) {
-            (configurationError ?: (state as? StreamState.Error)?.message)?.let {
-                StatusNotice(
-                    it.text(), error = true,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(start = 64.dp, end = 72.dp)
-                )
             }
         }
     }
@@ -786,14 +744,12 @@ private fun CameraVerticalZoomControls(cameraControls: CameraControlHandle, stat
 private fun CameraDetailsSidePanel(
     viewModel: MainViewModel,
     state: StreamState,
-    configurationError: UiMessage?,
     relay: String,
     path: String,
     codec: String,
     resolution: Size,
     fps: Int,
     audio: AudioCaptureStatus?,
-    onToggleBroadcast: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -802,13 +758,13 @@ private fun CameraDetailsSidePanel(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f), tonalElevation = 4.dp
     ) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            StreamControls(viewModel, state, configurationError, relay, path, codec, resolution, fps, audio, onToggleBroadcast, showBroadcastButton = false)
+            StreamControls(viewModel, state, relay, path, codec, resolution, fps, audio)
         }
     }
 }
 
 @Composable
-private fun BoxScope.CameraDetailsBottomPanel(
+private fun BoxScope.CameraPortraitControls(
     viewModel: MainViewModel,
     state: StreamState,
     configurationError: UiMessage?,
@@ -820,99 +776,63 @@ private fun BoxScope.CameraDetailsBottomPanel(
     audio: AudioCaptureStatus?,
     cameraControls: CameraControlHandle,
     cameraControlState: CameraControlState,
+    showDetails: Boolean,
     onToggleBroadcast: () -> Unit,
     onToggleDetails: () -> Unit,
     onOpenSettings: () -> Unit,
     chatOverlay: @Composable (Modifier, Dp) -> Unit
 ) {
-    val height = LocalWindowInfo.current.containerSize.height
-    val maxHeight = with(LocalDensity.current) { height.toDp() * 0.62f }.coerceAtLeast(220.dp)
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()) {
-        chatOverlay(Modifier.align(AbsoluteAlignment.Left).padding(start = 12.dp, bottom = 6.dp), 144.dp)
+    // Status, statistics and problems keep one position whether or not details are open.
+    Column(
+        Modifier.align(Alignment.TopCenter).fillMaxWidth().background(HudScrim)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StreamHudStatus(state, codec, resolution, fps, Modifier.weight(1f).padding(top = 6.dp))
+            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                if (cameraControlState.hasFlashUnit) IconButton(onClick = cameraControls::toggleTorch) {
+                    Icon(if (cameraControlState.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                        contentDescription = stringResource(R.string.toggle_flashlight))
+                }
+                IconButton(onClick = viewModel::toggleCamera) {
+                    Icon(Icons.Default.FlipCameraAndroid, contentDescription = stringResource(R.string.switch_camera))
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
+                }
+            }
+        }
+        StageNotices(viewModel, state, configurationError)
+    }
+    val containerHeight = LocalWindowInfo.current.containerSize.height
+    val detailsHeight = with(LocalDensity.current) { containerHeight.toDp() * 0.42f }.coerceAtLeast(160.dp)
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
+        chatOverlay(Modifier.align(AbsoluteAlignment.Left).padding(bottom = 8.dp), 152.dp)
         Surface(
-            modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f), tonalElevation = 4.dp
+            modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (showDetails) 0.97f else 0.92f), tonalElevation = 4.dp
         ) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                CameraPanelHeader(onToggleDetails, onOpenSettings, viewModel::toggleCamera)
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showDetails) {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = detailsHeight).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StreamControls(viewModel, state, relay, path, codec, resolution, fps, audio)
+                    }
+                    HorizontalDivider()
+                }
                 CameraControlBar(cameraControls, cameraControlState)
-                StreamControls(viewModel, state, configurationError, relay, path, codec, resolution, fps, audio, onToggleBroadcast)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CameraPanelHeader(
-    onToggleDetails: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onSwitchCamera: () -> Unit
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.camera_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        IconButton(onClick = onSwitchCamera) {
-            Icon(Icons.Default.FlipCameraAndroid, contentDescription = stringResource(R.string.switch_camera))
-        }
-        IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
-        }
-        IconButton(onClick = onToggleDetails) {
-            Icon(Icons.Default.ExpandMore, contentDescription = stringResource(R.string.hide_details))
-        }
-    }
-}
-
-@Composable
-private fun BoxScope.CameraOnlyControls(
-    state: StreamState,
-    configurationError: UiMessage?,
-    cameraControls: CameraControlHandle,
-    cameraControlState: CameraControlState,
-    onToggleBroadcast: () -> Unit,
-    onToggleDetails: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onSwitchCamera: () -> Unit,
-    recordOnly: Boolean,
-    chatOverlay: @Composable (Modifier, Dp) -> Unit
-) {
-    Box(Modifier.fillMaxSize()) {
-        Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onClick = onSwitchCamera) {
-                Icon(Icons.Default.FlipCameraAndroid, contentDescription = stringResource(R.string.switch_camera))
-            }
-            IconButton(onClick = cameraControls::focusCenter, enabled = cameraControlState.attached) {
-                Icon(Icons.Default.CenterFocusStrong, contentDescription = stringResource(R.string.focus_center))
-            }
-            IconButton(onClick = cameraControls::toggleTorch, enabled = cameraControlState.hasFlashUnit) {
-                Icon(
-                    if (cameraControlState.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                    contentDescription = stringResource(if (cameraControlState.hasFlashUnit) R.string.toggle_flashlight else R.string.flashlight_unavailable)
-                )
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
-            }
-            IconButton(onClick = onToggleDetails) {
-                Icon(Icons.Default.ExpandLess, contentDescription = stringResource(R.string.show_details))
-            }
-        }
-        configurationError?.let {
-            StatusNotice(
-                message = it.text(), error = true,
-                modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp)
-            )
-        }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
-            chatOverlay(Modifier.align(AbsoluteAlignment.Left).padding(bottom = 8.dp), 152.dp)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), tonalElevation = 4.dp
-            ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CameraControlBar(cameraControls, cameraControlState, compact = true)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StreamStateBadge(state)
-                        BroadcastButton(state, onToggleBroadcast, Modifier.weight(1f), recordOnly = recordOnly)
+                // Pinned below the scrolling details: Stop and Mute must never need scrolling.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state is StreamState.Live && audio != null) MuteButton(viewModel)
+                    val recording by viewModel.recordingPreferences.collectAsState()
+                    BroadcastButton(state, onToggleBroadcast, Modifier.weight(1f), recordOnly = !recording.mode.publishes)
+                    FilledTonalIconButton(onClick = onToggleDetails, modifier = Modifier.size(48.dp)) {
+                        Icon(if (showDetails) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                            contentDescription = stringResource(if (showDetails) R.string.hide_details else R.string.show_details))
                     }
                 }
             }
@@ -921,39 +841,32 @@ private fun BoxScope.CameraOnlyControls(
 }
 
 @Composable
-private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraControlState, compact: Boolean = false) {
+private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraControlState) {
     val zoomEnabled = state.attached && state.maxZoomRatio > state.minZoomRatio
     val zoomLabel = stringResource(R.string.zoom)
     val zoomValue = stringResource(R.string.zoom_value, state.zoomRatio)
     val resetLabel = stringResource(R.string.reset_zoom)
-    if (!compact) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            IconButton(onClick = cameraControls::focusCenter, enabled = state.attached) {
-                Icon(Icons.Default.CenterFocusStrong, contentDescription = stringResource(R.string.focus_center))
-            }
-            IconButton(onClick = cameraControls::toggleTorch, enabled = state.attached && state.hasFlashUnit) {
-                Icon(
-                    if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                    contentDescription = stringResource(if (state.hasFlashUnit) R.string.toggle_flashlight else R.string.flashlight_unavailable)
-                )
-            }
-            Text(stringResource(R.string.tap_to_focus_hint), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        }
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         CameraExposureControl(cameraControls, state)
-        IconButton(onClick = { cameraControls.zoomBy(-0.5f) }, enabled = zoomEnabled) {
+        IconButton(onClick = cameraControls::focusCenter, enabled = state.attached) {
+            Icon(Icons.Default.CenterFocusStrong, contentDescription = stringResource(R.string.focus_center))
+        }
+        // A fixed-focal camera has nothing to zoom; explain the gestures instead of showing dead controls.
+        if (!zoomEnabled) {
+            SupportingText(stringResource(R.string.tap_to_focus_short), Modifier.weight(1f))
+            return@Row
+        }
+        IconButton(onClick = { cameraControls.zoomBy(-0.5f) }) {
             Icon(Icons.Default.ZoomOut, contentDescription = stringResource(R.string.zoom_out))
         }
         Slider(
             value = state.zoomRatio,
             onValueChange = cameraControls::setZoomRatio,
             valueRange = state.minZoomRatio..state.maxZoomRatio,
-            enabled = zoomEnabled,
             modifier = Modifier.weight(1f).semantics { contentDescription = zoomLabel }
         )
         TextButton(
-            onClick = cameraControls::resetZoom, enabled = zoomEnabled,
+            onClick = cameraControls::resetZoom,
             contentPadding = PaddingValues(2.dp),
             modifier = Modifier.size(48.dp).semantics {
                 contentDescription = resetLabel
@@ -962,7 +875,7 @@ private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraC
         ) {
             Text(zoomValue, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
-        IconButton(onClick = { cameraControls.zoomBy(0.5f) }, enabled = zoomEnabled) {
+        IconButton(onClick = { cameraControls.zoomBy(0.5f) }) {
             Icon(Icons.Default.ZoomIn, contentDescription = stringResource(R.string.zoom_in))
         }
     }
@@ -970,29 +883,13 @@ private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraC
 
 @Composable
 private fun StreamControls(
-    viewModel: MainViewModel, state: StreamState, configurationError: UiMessage?,
+    viewModel: MainViewModel, state: StreamState,
     relay: String, path: String, codec: String, resolution: Size, fps: Int,
-    audio: AudioCaptureStatus?,
-    onToggleBroadcast: () -> Unit,
-    showBroadcastButton: Boolean = true
+    audio: AudioCaptureStatus?
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StreamStateBadge(state)
-        Text(path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-    }
-    (configurationError ?: (state as? StreamState.Error)?.message)?.let { StatusNotice(it.text(), error = true) }
     when (state) {
-        is StreamState.Connecting -> StatusNotice(stringResource(R.string.connecting_relay), loading = true)
         is StreamState.Live -> {
-            if (state.recordingOnly) {
-                state.relayFailure?.let { StatusNotice(it.text(), error = true) }
-            } else {
-                if (!state.canVerifyRemoteMedia()) {
-                    StatusNotice(stringResource(state.phase.statusResource()), loading = true)
-                } else if (state.phase == RelayConnectionPhase.CONNECTED) {
-                    StatusNotice(stringResource(R.string.connected_waiting_media), loading = true)
-                }
+            if (!state.recordingOnly) {
                 val deviceHealth by viewModel.deviceHealth.collectAsState()
                 val verification by viewModel.subscriberVerification.collectAsState()
                 LiveStats(state, codec, fps, deviceHealth, verification, viewModel::applyDeviceHealthRecommendation)
@@ -1000,8 +897,8 @@ private fun StreamControls(
         }
         else -> SettingCard(stringResource(R.string.effective_url)) {
             Text(relay, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(stringResource(R.string.video_summary, codecDisplayName(codec), resolution.width, resolution.height, fps),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (path.isNotBlank()) SupportingText(path)
+            SupportingText(stringResource(R.string.video_summary, codecDisplayName(codec), resolution.width, resolution.height, fps))
         }
     }
     VideoPerformanceInfo(viewModel)
@@ -1014,16 +911,6 @@ private fun StreamControls(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AudioLevelMeter(viewModel)
-        if (state is StreamState.Live) {
-            val muted by viewModel.audioMuted.collectAsState()
-            OutlinedButton(onClick = { viewModel.setAudioMuted(!muted) }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(if (muted) R.string.unmute_audio else R.string.mute_audio))
-            }
-        }
-    }
-    if (showBroadcastButton) {
-        val recording by viewModel.recordingPreferences.collectAsState()
-        BroadcastButton(state, onToggleBroadcast, recordOnly = !recording.mode.publishes)
     }
     DiagnosticsExportButton(viewModel, Modifier.fillMaxWidth().heightIn(min = 48.dp))
 }
@@ -1032,6 +919,11 @@ private fun StreamControls(
 private fun AudioLevelMeter(viewModel: MainViewModel) {
     val level by viewModel.audioLevel.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LinearProgressIndicator(
+            progress = { (level.peakPercent / 100f).coerceIn(0f, 1f) },
+            color = if (level.clipping) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.fillMaxWidth()
+        )
         Text(
             stringResource(R.string.audio_level, level.peakPercent, level.rmsPercent, level.peakHoldPercent, level.rmsDbfs),
             style = MaterialTheme.typography.bodySmall,
@@ -1045,10 +937,6 @@ private fun AudioLevelMeter(viewModel: MainViewModel) {
             style = MaterialTheme.typography.bodySmall)
         else if (level.silent) Text(stringResource(R.string.audio_silent), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LinearProgressIndicator(
-            progress = { (level.peakPercent / 100f).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -1186,7 +1074,8 @@ internal fun StatusNotice(
     error: Boolean = false,
     loading: Boolean = false,
     success: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDismiss: (() -> Unit)? = null
 ) {
     val background = when {
         error -> MaterialTheme.colorScheme.errorContainer
@@ -1208,6 +1097,11 @@ internal fun StatusNotice(
                 else -> Icons.Default.Info
             }, contentDescription = null, modifier = Modifier.size(20.dp))
             Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            onDismiss?.let {
+                IconButton(onClick = it, modifier = Modifier.size(32.dp).minimumInteractiveComponentSize()) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss), modifier = Modifier.size(18.dp))
+                }
+            }
         }
     }
 }
@@ -1256,6 +1150,7 @@ internal fun SettingsScreen(
     onRevokeRemote: () -> Unit, onCopyPairing: () -> Boolean,
     overlay: StreamOverlay,
     chatSettings: @Composable () -> Unit,
+    diagnostics: @Composable () -> Unit,
     coreState: CoreState, onCoreCheck: () -> Unit,
     appUpdateState: AppUpdateState, onAppUpdateCheck: () -> Unit,
     onAppUpdateDownload: () -> Unit, onAppUpdateInstall: () -> Unit,
@@ -1263,26 +1158,36 @@ internal fun SettingsScreen(
 ) {
     val focusManager = LocalFocusManager.current
     val editable = !isStreaming
-    val scroll = rememberScrollState()
-    var aboutOffset by remember { mutableIntStateOf(-1) }
-    var scrolledToAbout by remember { mutableStateOf(false) }
-    LaunchedEffect(openAboutOnEntry, aboutOffset) {
-        if (openAboutOnEntry && aboutOffset >= 0 && !scrolledToAbout) {
-            scroll.scrollTo(aboutOffset)
-            scrolledToAbout = true
-        }
-    }
-    SettingsScaffold(onBack, scroll) {
+    var section by rememberSaveable { mutableStateOf(if (openAboutOnEntry) SettingsSection.ABOUT else null) }
+    LaunchedEffect(openAboutOnEntry) { if (openAboutOnEntry) section = SettingsSection.ABOUT }
+    // Registered after the caller's handler, so Back leaves a section before it leaves Settings.
+    BackHandler(enabled = section != null) { section = null }
+    val homeScroll = rememberScrollState()
+    val sectionScroll = rememberSaveable(section, saver = ScrollState.Saver) { ScrollState(0) }
+    val current = section
+    SettingsScaffold(
+        title = stringResource(current?.title ?: R.string.settings),
+        onBack = { if (section != null) section = null else onBack() },
+        scroll = if (current == null) homeScroll else sectionScroll
+    ) {
         profileError?.let { StatusNotice(it.text(), error = true) }
-        if (isStreaming) StatusNotice(stringResource(R.string.streaming_settings_locked))
-        SettingCard(stringResource(R.string.broadcast_behavior)) {
-            SettingSwitch(stringResource(R.string.background_streaming), stringResource(R.string.background_streaming_hint),
-                backgroundStreaming, onBackgroundStreamingChange, editable)
-            SettingSwitch(stringResource(R.string.confirm_stop_setting), stringResource(R.string.confirm_stop_hint),
-                confirmStop, onConfirmStopChange, true)
-            SettingSwitch(stringResource(R.string.lock_landscape), stringResource(R.string.lock_landscape_hint),
-                lockLandscape, onLockLandscapeChange, true)
+        if (isStreaming && (current == null || current.lockedWhileLive)) StatusNotice(stringResource(R.string.streaming_settings_locked))
+        when (current) {
+        null -> SettingsHome({ section = it }) { item ->
+            when (item) {
+                SettingsSection.CONNECTION -> stringResource(if (relayProfile.provider == RelayProvider.CLOUDFLARE)
+                    R.string.provider_cloudflare else R.string.provider_moq_pro)
+                SettingsSection.VIDEO -> stringResource(R.string.video_summary, codecDisplayName(videoCodec),
+                    videoResolution.width, videoResolution.height, videoFps)
+                SettingsSection.CAMERA -> stringResource(if (preferScreen) R.string.video_source_screen else R.string.video_source_camera)
+                SettingsSection.AUDIO -> if (enableAudio) stringResource(R.string.settings_audio_summary,
+                    channelDisplayName(audioChannel), audioGain) else stringResource(R.string.settings_audio_off)
+                SettingsSection.RECORDING -> stringResource(recordingPreferences.mode.label)
+                SettingsSection.ABOUT -> stringResource(R.string.app_update_current, appUpdateState.currentVersion)
+                else -> stringResource(checkNotNull(item.summary))
+            }
         }
+        SettingsSection.CONNECTION -> {
         SettingCard(stringResource(R.string.connection_settings), stringResource(R.string.connection_settings_description)) {
             SelectionDropdown(stringResource(R.string.relay_provider), relayProfile.provider, listOf(
                 RelayProvider.MOQ_PRO to stringResource(R.string.provider_moq_pro),
@@ -1311,10 +1216,29 @@ internal fun SettingsScreen(
                 editable, subscriberVerification, canVerifySubscription, onVerifySubscription)
             }
         }
+        SettingCard(stringResource(R.string.security_authentication), stringResource(R.string.security_authentication_description)) {
+            if (relayProfile.provider == RelayProvider.MOQ_PRO) {
+            OutlinedTextField(value = authToken, onValueChange = onAuthTokenChange,
+                label = { Text(stringResource(R.string.auth_token)) }, placeholder = { Text(stringResource(R.string.auth_token_example)) },
+                supportingText = { Text(stringResource(R.string.auth_token_hint)) },
+                leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null) }, visualTransformation = PasswordVisualTransformation(),
+                enabled = editable, singleLine = true, shape = MaterialTheme.shapes.small,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }), modifier = Modifier.fillMaxWidth())
+            if (editable && authToken.isNotBlank()) {
+                TextButton(onClick = { onAuthTokenChange("") }) {
+                    Text(stringResource(R.string.clear_auth_token))
+                }
+            }
+            SettingSwitch(stringResource(R.string.tls_verify), stringResource(if (tlsVerify) R.string.tls_strict else R.string.tls_disabled),
+                tlsVerify, onTlsVerifyChange, editable)
+            } else SupportingText(stringResource(R.string.cloudflare_tls_required))
+        }
+        }
+        SettingsSection.VIDEO -> {
+        StreamPresetCard(presets, selectedPresetId, editable, onApplyPreset, onSavePreset,
+            onDuplicatePreset, onDeletePreset, onResetPresets)
         SettingCard(stringResource(R.string.video_configuration)) {
-            StreamPresetCard(presets, selectedPresetId, editable, onApplyPreset, onSavePreset,
-                onDuplicatePreset, onDeletePreset, onResetPresets)
-            EncoderCapabilitySummary(encoderCapabilities.firstOrNull { it.codec == videoCodec })
             ChoiceOptions(stringResource(R.string.video_codec), videoCodec, listOf(
                 "H264" to stringResource(R.string.codec_h264), "H265" to stringResource(R.string.codec_h265)), onVideoCodecChange, editable)
             val resolutions = (availableResolutions + videoResolution).distinct().map { it to formatResolutionLabel(it) }
@@ -1336,28 +1260,34 @@ internal fun SettingsScreen(
                 SelectionDropdown(stringResource(R.string.camera_resolution), videoResolution, resolutions, onVideoResolutionChange)
                 ChoiceOptions(stringResource(R.string.target_framerate), videoFps, rates, onVideoFpsChange, true)
             }
+            EncoderCapabilitySummary(encoderCapabilities.firstOrNull { it.codec == videoCodec })
+        }
+        SettingCard(stringResource(R.string.bitrate_settings)) {
             VideoBitrateControls(videoBitrate, applyingVideoBitrate, onApplyVideoBitrate)
         }
-        CameraVideoControls(
-            cameraLenses, cameraVideoSettings, onApplyCameraVideoSettings, cameraControls, cameraControlState,
-            !changingVideoMode && (editable || canVerifySubscription)
-        )
-        RecordingSettingsCard(
-            recordingPreferences, recordingState, onRecordingPreferencesChange, editable, listRecordings, exportRecording
-        )
+        }
+        SettingsSection.CAMERA -> {
         ScreenCaptureSettingsCard(
             screenCaptureState, onRequestScreenCapture, onStopScreenCapture, isStreaming,
             preferScreen, onPreferScreenChange, capturePlaybackAudio, onCapturePlaybackAudioChange, enableAudio
         )
-        RemoteControlSettings(
+        CameraVideoControls(
+            cameraLenses, cameraVideoSettings, onApplyCameraVideoSettings, cameraControls, cameraControlState,
+            !changingVideoMode && (editable || canVerifySubscription)
+        )
+        }
+        SettingsSection.RECORDING -> RecordingSettingsCard(
+            recordingPreferences, recordingState, onRecordingPreferencesChange, editable, listRecordings, exportRecording
+        )
+        SettingsSection.REMOTE -> RemoteControlSettings(
             remoteControlState, remoteAvailable, screenCaptureState.busy,
             onEnableRemote, onRevokeRemote, onCopyPairing
         )
-        OverlaySettingsCard(overlay)
-        SettingCard(stringResource(R.string.chat_title), stringResource(R.string.chat_description)) {
+        SettingsSection.OVERLAY -> OverlaySettingsCard(overlay)
+        SettingsSection.CHAT -> SettingCard(stringResource(R.string.chat_title), stringResource(R.string.chat_description)) {
             chatSettings()
         }
-        SettingCard(stringResource(R.string.audio_settings), stringResource(R.string.audio_settings_description)) {
+        SettingsSection.AUDIO -> SettingCard(stringResource(R.string.audio_settings), stringResource(R.string.audio_settings_description)) {
             SettingSwitch(stringResource(R.string.broadcast_audio), stringResource(R.string.broadcast_audio_hint), enableAudio, onEnableAudioChange, editable)
             SelectionDropdown(
                 stringResource(R.string.audio_input_device), audioInputDeviceId,
@@ -1382,26 +1312,18 @@ internal fun SettingsScreen(
             if (audioCaptureStatus?.fellBackToMono == true) StatusNotice(stringResource(R.string.stereo_fallback))
             AudioGainControl(audioGain, onAudioGainChange, enableAudio)
         }
-        StreamAlertSettings(streamAlertMode, onStreamAlertModeChange, streamAlerts)
-        SettingCard(stringResource(R.string.security_authentication), stringResource(R.string.security_authentication_description)) {
-            if (relayProfile.provider == RelayProvider.MOQ_PRO) {
-            OutlinedTextField(value = authToken, onValueChange = onAuthTokenChange,
-                label = { Text(stringResource(R.string.auth_token)) }, placeholder = { Text(stringResource(R.string.auth_token_example)) },
-                supportingText = { Text(stringResource(R.string.auth_token_hint)) },
-                leadingIcon = { Icon(Icons.Default.VpnKey, contentDescription = null) }, visualTransformation = PasswordVisualTransformation(),
-                enabled = editable, singleLine = true, shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }), modifier = Modifier.fillMaxWidth())
-            if (editable && authToken.isNotBlank()) {
-                TextButton(onClick = { onAuthTokenChange("") }) {
-                    Text(stringResource(R.string.clear_auth_token))
-                }
-            }
-            SettingSwitch(stringResource(R.string.tls_verify), stringResource(if (tlsVerify) R.string.tls_strict else R.string.tls_disabled),
-                tlsVerify, onTlsVerifyChange, editable)
-            } else SupportingText(stringResource(R.string.cloudflare_tls_required))
+        SettingsSection.BEHAVIOR -> {
+        SettingCard(stringResource(R.string.broadcast_behavior)) {
+            SettingSwitch(stringResource(R.string.background_streaming), stringResource(R.string.background_streaming_hint),
+                backgroundStreaming, onBackgroundStreamingChange, editable)
+            SettingSwitch(stringResource(R.string.confirm_stop_setting), stringResource(R.string.confirm_stop_hint),
+                confirmStop, onConfirmStopChange, true)
+            SettingSwitch(stringResource(R.string.lock_landscape), stringResource(R.string.lock_landscape_hint),
+                lockLandscape, onLockLandscapeChange, true)
         }
-        SettingCard(stringResource(R.string.appearance), stringResource(R.string.appearance_description)) {
+        StreamAlertSettings(streamAlertMode, onStreamAlertModeChange, streamAlerts)
+        }
+        SettingsSection.APPEARANCE -> SettingCard(stringResource(R.string.appearance), stringResource(R.string.appearance_description)) {
             SelectionDropdown(stringResource(R.string.language), language, listOf(
                 AppLanguage.TRADITIONAL_CHINESE to stringResource(R.string.language_zh),
                 AppLanguage.ENGLISH to stringResource(R.string.language_en),
@@ -1409,15 +1331,16 @@ internal fun SettingsScreen(
             ChoiceOptions(stringResource(R.string.theme), theme, listOf(
                 AppTheme.DARK to stringResource(R.string.theme_dark), AppTheme.LIGHT to stringResource(R.string.theme_light)), onThemeChange)
         }
-        SettingCard(stringResource(R.string.about), stringResource(R.string.about_description),
-            Modifier.onGloballyPositioned { aboutOffset = it.positionInParent().y.roundToInt() }) {
+        SettingsSection.ABOUT -> {
             if (BuildConfig.GITHUB_APP_UPDATES) {
                 AppUpdateCard(appUpdateState, onAppUpdateCheck, onAppUpdateDownload, onAppUpdateInstall, isStreaming)
-            } else {
+            } else SettingCard(stringResource(R.string.app_update_title)) {
                 Text(stringResource(R.string.app_update_current, appUpdateState.currentVersion))
                 SupportingText(stringResource(R.string.app_update_managed))
             }
             CoreStatusCard(coreState, onCoreCheck)
+            diagnostics()
+        }
         }
     }
 }
@@ -1468,8 +1391,6 @@ private fun RecordingSettingsCard(
     listRecordings: suspend () -> List<String>,
     exportRecording: suspend (String, Uri) -> Unit
 ) {
-    var mode by remember(preferences) { mutableStateOf(preferences.mode) }
-    var segment by remember(preferences) { mutableIntStateOf(preferences.segmentMinutes) }
     val files by produceState(initialValue = emptyList<String>(), state.lastFile) { value = listRecordings() }
     var selectedFile by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingExport by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1490,17 +1411,13 @@ private fun RecordingSettingsCard(
         }
     }
     SettingCard(stringResource(R.string.recording_settings), stringResource(R.string.recording_settings_hint)) {
-        SelectionDropdown(stringResource(R.string.recording_mode), mode,
+        SelectionDropdown(stringResource(R.string.recording_mode), preferences.mode,
             RecordingMode.entries.map { it to stringResource(it.label) },
-            { mode = it }, enabled)
-        if (mode.records) {
-            SelectionDropdown(stringResource(R.string.recording_segment), segment,
+            { onChange(it, preferences.segmentMinutes) }, enabled)
+        if (preferences.mode.records) {
+            SelectionDropdown(stringResource(R.string.recording_segment), preferences.segmentMinutes,
                 RecordingPreferences.SEGMENT_OPTIONS.map { it to stringResource(R.string.recording_minutes, it) },
-                { segment = it }, enabled)
-        }
-        Button(onClick = { onChange(mode, segment) }, enabled = enabled &&
-            (mode != preferences.mode || segment != preferences.segmentMinutes)) {
-            Text(stringResource(R.string.apply_recording_settings))
+                { onChange(preferences.mode, it) }, enabled)
         }
         if (state.active) {
             SupportingText(stringResource(R.string.recording_active, state.segmentIndex, state.bytesWritten / (1024 * 1024)))
@@ -1753,6 +1670,8 @@ private fun StreamPresetCard(
     var presetName by rememberSaveable { mutableStateOf("") }
     var duplicateOf by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = presets.firstOrNull { it.id == selectedPresetId }
+    var confirmDelete by remember { mutableStateOf<StreamPreset?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
     val options = listOf(StreamPresetPolicy.CUSTOM_ID to stringResource(R.string.preset_custom)) +
         presets.map { it.id to presetDisplayName(it) }
     SettingCard(stringResource(R.string.video_preset), stringResource(R.string.video_preset_description)) {
@@ -1777,15 +1696,32 @@ private fun StreamPresetCard(
                 onClick = { duplicateOf = null; presetName = selected?.name ?: ""; showSaveDialog = true },
                 enabled = enabled, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.small
             ) { Text(stringResource(R.string.preset_save)) }
-            OutlinedButton(
-                onClick = { selected?.let { onDelete(it.id) } },
-                enabled = enabled && selected?.builtIn == false,
+            if (selected?.builtIn == false) OutlinedButton(
+                onClick = { confirmDelete = selected },
+                enabled = enabled,
                 modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.small
             ) { Text(stringResource(R.string.preset_delete)) }
         }
-        TextButton(onClick = onReset, enabled = enabled && presets.any { !it.builtIn }, modifier = Modifier.align(Alignment.End)) {
+        if (presets.any { !it.builtIn }) TextButton(onClick = { confirmReset = true }, enabled = enabled, modifier = Modifier.align(Alignment.End)) {
             Text(stringResource(R.string.preset_reset))
         }
+    }
+    val deleting = confirmDelete
+    if (deleting != null || confirmReset) {
+        val close = { confirmDelete = null; confirmReset = false }
+        AlertDialog(
+            onDismissRequest = close,
+            title = {
+                Text(if (deleting != null) stringResource(R.string.preset_delete_confirm, deleting.name)
+                    else stringResource(R.string.preset_reset_confirm))
+            },
+            confirmButton = {
+                TextButton(onClick = { if (deleting != null) onDelete(deleting.id) else onReset(); close() }) {
+                    Text(stringResource(R.string.preset_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } }
+        )
     }
     if (showSaveDialog) {
         AlertDialog(
@@ -1911,7 +1847,7 @@ private fun CoreStatusCard(state: CoreState, onCheck: () -> Unit) {
             CoreNotice.UPDATE_READY -> SupportingText(stringResource(R.string.core_update_ready, state.pendingVersion ?: ""))
             else -> Unit
         }
-        OutlinedButton(onClick = onCheck, enabled = state.phase != CorePhase.CHECKING && state.phase != CorePhase.DOWNLOADING,
+        if (state.phase != CorePhase.CHECKING && state.phase != CorePhase.DOWNLOADING) OutlinedButton(onClick = onCheck,
             modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small) {
             Text(stringResource(if (state.ready) R.string.core_check_updates else R.string.core_retry))
         }
@@ -1920,9 +1856,9 @@ private fun CoreStatusCard(state: CoreState, onCheck: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsScaffold(onBack: () -> Unit, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsScaffold(title: String, onBack: () -> Unit, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
     Scaffold(modifier = Modifier.fillMaxSize().imePadding(), topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.settings)) }, navigationIcon = {
+        TopAppBar(title = { Text(title) }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
         }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
     }) { padding ->
@@ -1946,8 +1882,8 @@ private fun SettingCard(title: String, description: String? = null, modifier: Mo
 }
 
 @Composable
-private fun SupportingText(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun SupportingText(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2016,7 +1952,7 @@ internal fun channelDisplayName(channel: AudioChannel): String =
     stringResource(if (channel == AudioChannel.STEREO) R.string.audio_stereo else R.string.audio_mono)
 
 @Composable
-private fun codecDisplayName(codec: String): String = stringResource(if (codec == "H265") R.string.codec_h265_short else R.string.codec_h264_short)
+internal fun codecDisplayName(codec: String): String = stringResource(if (codec == "H265") R.string.codec_h265_short else R.string.codec_h264_short)
 
 @Composable
 fun formatResolutionLabel(size: Size): String {
@@ -2033,14 +1969,6 @@ fun formatResolutionLabel(size: Size): String {
 }
 
 @Composable
-fun LiveTag(modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = MaterialTheme.shapes.extraSmall, color = LiveRed, contentColor = Color.White) {
-        Text(stringResource(R.string.live_tag), style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-    }
-}
-
-@Composable
 fun StatItem(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
@@ -2050,7 +1978,7 @@ fun StatItem(label: String, value: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StreamStateBadge(state: StreamState) {
+fun StreamStateBadge(state: StreamState, detail: String? = null) {
     val color = when (state) {
         StreamState.Idle -> MaterialTheme.colorScheme.surfaceVariant
         StreamState.Connecting -> MaterialTheme.colorScheme.secondaryContainer
@@ -2073,7 +2001,9 @@ fun StreamStateBadge(state: StreamState) {
                 StreamState.Connecting -> R.string.status_connecting
                 is StreamState.Live -> state.statusResource()
                 is StreamState.Error -> R.string.status_error
-            }), style = MaterialTheme.typography.labelMedium)
+            }), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
+            detail?.let { Text(it, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, maxLines = 1) }
         }
     }
 }
