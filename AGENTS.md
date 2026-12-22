@@ -1364,3 +1364,4 @@ P0 > P1 > P2
 - 推流驗證：Android 36 模擬器相機＋Opus 經本機 Draft 18 Relay（空名稱）由 MoQ CLI 接收，再以 FFmpeg 完整解碼。H.264 720p30 解碼 1,110 格，約 29 FPS。H.265 720p30 解碼 343 格，模擬器軟體編碼約 10 FPS。兩者音訊皆完整。只錄影 60 秒後可解碼影音，GitHub 按鈕可開啟瀏覽器。
 - `MKV` 接收工具若在影像軌出現前訂閱會退出，測試時需重新訂閱。
 - 實體手機、moq.pro／Cloudflare、OBS、長時間直播，以及淺色主題、英文、大字級與螢幕閱讀器尚未驗證。
+- `v1.0.53` 驗證：`testDebugUnitTest` 250 項、`assembleRelease`、`assembleOffline`、`assembleDebugAndroidTest`、`lintRelease`（0 errors）、簽章與 zipalign 通過，已上傳 GitHub Release 並核對資產雜湊。Release APK SHA-256 為 `33d98210b65748b686772c2da4cc2992bf5dbc84e74674142e382a6eb5f246ea`，Offline APK 為 `d30532096be346354b348179638e25b9b46b3a378519c121a9c86aeae655aae0`。
