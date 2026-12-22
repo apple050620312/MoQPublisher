@@ -17,22 +17,22 @@ internal class SurfaceVideoEncoder private constructor(
     private val codec: MediaCodec,
     val inputSurface: Surface,
     private val worker: HandlerThread,
-    override val name: String,
-    override val width: Int,
-    override val height: Int,
+    val name: String,
+    val width: Int,
+    val height: Int,
     initialBitrate: Long,
     private val packetizer: AnnexB,
     private val diagnostics: AppDiagnostics,
     private val onEncoded: (AnnexB.AccessUnit, ByteArray, Long) -> Unit,
     private val onFailure: (Throwable) -> Unit
-) : VideoEncoder {
+) : AutoCloseable {
     private val lock = Any()
     private val pending = AtomicInteger()
     @Volatile private var closed = false
     private var lastKeyRequestUs = Long.MIN_VALUE
     @Volatile private var lastProgressNs = System.nanoTime()
-    override val pendingFrames: Int get() = pending.get()
-    @Volatile override var bitrateBps = initialBitrate
+    val pendingFrames: Int get() = pending.get()
+    @Volatile var bitrateBps = initialBitrate
         private set
 
     private val callback = object : MediaCodec.Callback() {
@@ -82,13 +82,13 @@ internal class SurfaceVideoEncoder private constructor(
         check(pending.get() == 0 || System.nanoTime() - lastProgressNs < 3_000_000_000L) { "Surface encoder stopped producing frames" }
     }
 
-    override fun setBitrate(bitrateBps: Long) = synchronized(lock) {
+    fun setBitrate(bitrateBps: Long) = synchronized(lock) {
         check(!closed)
         codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps.toInt()) })
         this.bitrateBps = bitrateBps
     }
 
-    override fun requestKeyframe(timestampUs: Long) = synchronized(lock) {
+    fun requestKeyframe(timestampUs: Long) = synchronized(lock) {
         if (!closed && (lastKeyRequestUs == Long.MIN_VALUE || timestampUs - lastKeyRequestUs >= 250_000)) {
             codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
             lastKeyRequestUs = timestampUs

@@ -7,9 +7,8 @@ internal class StreamMetrics(private val nanoTime: () -> Long = System::nanoTime
         SUBMITTED, ENCODED, KEYFRAME, PUBLISHED, VIDEO_BYTES, AUDIO_PACKET, AUDIO_RESET
     }
     enum class Stage(val field: String) {
-        PIXEL_COPY("pixel_copy"), ENCODER_INPUT("encoder_input"),
         ENCODER_DRAIN("encoder_drain"), MOQ_WRITE("moq_write"), AUDIO_WRITE("audio_write"),
-        AUDIO_QUEUE_WAIT("audio_queue_wait"), VIDEO_CALLBACK("video_callback"), GPU_SUBMIT("gpu_submit")
+        AUDIO_QUEUE_WAIT("audio_queue_wait"), GPU_SUBMIT("gpu_submit")
     }
 
     private val counts = LongArray(Counter.entries.size)

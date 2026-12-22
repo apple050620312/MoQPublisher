@@ -21,7 +21,6 @@ import android.os.PowerManager
 import android.content.pm.PackageManager
 import android.util.Log
 import android.util.Size
-import androidx.camera.core.ImageProxy
 import androidx.core.content.edit
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
@@ -30,6 +29,7 @@ import androidx.lifecycle.viewModelScope
 import dev.moq.VideoCodec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -268,6 +268,7 @@ class MainViewModel internal constructor(
 
     private val _availableResolutions = MutableStateFlow<List<Size>>(emptyList())
     val availableResolutions: StateFlow<List<Size>> = _availableResolutions.asStateFlow()
+    private var resolutionQuery: Job? = null
 
     init {
         streamer.setAudioInputDevice(_audioInputDeviceId.value)
@@ -870,45 +871,38 @@ class MainViewModel internal constructor(
 
     private fun syncCamera() = session.configureCamera(_useFrontCamera.value, currentVideoMode())
 
+    /** Camera characteristics are system calls; a newer selection replaces an unfinished query. */
     private fun refreshAvailableResolutions(useFront: Boolean) {
-        try {
-            val cameraManager = getApplication<Application>().getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val facing = if (useFront) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
-            for (id in cameraManager.cameraIdList) {
-                val chars = cameraManager.getCameraCharacteristics(id)
-                if (chars.get(CameraCharacteristics.LENS_FACING) == facing) {
-                    val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
-                    val sizes = map.getOutputSizes(ImageFormat.YUV_420_888)
-                        ?: map.getOutputSizes(SurfaceTexture::class.java)
-                        ?: emptyArray()
-
-                    val sortedSizes = sizes
-                        .map { if (it.width >= it.height) Size(it.width, it.height) else Size(it.height, it.width) }
-                        .distinctBy { "${it.width}x${it.height}" }
-                        .filter { it.width >= 320 && it.width <= 3840 && it.width % 2 == 0 && it.height % 2 == 0 }
-                        .sortedByDescending { it.width * it.height }
-
-                    if (sortedSizes.isNotEmpty()) {
-                        _availableResolutions.value = sortedSizes
-                        return
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("MainViewModel", "Error querying camera resolutions", e)
+        resolutionQuery?.cancel()
+        resolutionQuery = viewModelScope.launch {
+            _availableResolutions.value = withContext(Dispatchers.IO) { queryResolutions(useFront) } ?: listOf(
+                Size(1920, 1080),
+                Size(1280, 720),
+                Size(854, 480),
+                Size(640, 480)
+            )
         }
-
-        val fallback = listOf(
-            Size(1920, 1080),
-            Size(1280, 720),
-            Size(854, 480),
-            Size(640, 480)
-        )
-        _availableResolutions.value = fallback
     }
 
-    fun onVideoFrame(imageProxy: ImageProxy) {
-        streamer.onVideoFrame(imageProxy)
+    private fun queryResolutions(useFront: Boolean): List<Size>? = try {
+        val cameraManager = getApplication<Application>().getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val facing = if (useFront) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+        cameraManager.cameraIdList.firstNotNullOfOrNull { id ->
+            val chars = cameraManager.getCameraCharacteristics(id)
+            if (chars.get(CameraCharacteristics.LENS_FACING) != facing) return@firstNotNullOfOrNull null
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return@firstNotNullOfOrNull null
+            val sizes = map.getOutputSizes(ImageFormat.YUV_420_888)
+                ?: map.getOutputSizes(SurfaceTexture::class.java)
+                ?: emptyArray()
+            sizes.map { if (it.width >= it.height) it else Size(it.height, it.width) }
+                .distinct()
+                .filter { it.width in 320..3840 && it.width % 2 == 0 && it.height % 2 == 0 }
+                .sortedByDescending { it.width * it.height }
+                .ifEmpty { null }
+        }
+    } catch (e: Exception) {
+        Log.e("MainViewModel", "Error querying camera resolutions", e)
+        null
     }
 
     fun getEffectiveRelayUrl(): String {

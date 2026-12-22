@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 
 enum class DeviceHealthIssue { LOW_BATTERY, THERMAL, MEMORY_PRESSURE, CPU_PRESSURE }
 enum class DeviceQualityRecommendation { NONE, REDUCE_BITRATE }
@@ -51,9 +52,27 @@ internal object DeviceHealthPolicy {
 }
 
 internal class DeviceHealthMonitor(context: Context) {
-    private val context = context.applicationContext
+    private class Readings(
+        val batteryPercent: Int?, val charging: Boolean?, val thermalStatus: Int?,
+        val memoryAvailablePercent: Int?, val powerSaveMode: Boolean
+    )
 
+    private val context = context.applicationContext
+    private var readings: Readings? = null
+    private var readAtMs = 0L
+
+    /** Called every second. Battery, heat and memory move slowly, so their system calls run less often. */
+    @Synchronized
     fun sample(processCpuPercent: Double?, encoderFps: Double?, targetFps: Int): DeviceHealthSnapshot {
+        val now = SystemClock.elapsedRealtime()
+        val current = readings?.takeIf { now - readAtMs < READ_INTERVAL_MS } ?: read().also { readings = it; readAtMs = now }
+        return DeviceHealthPolicy.evaluate(
+            current.batteryPercent, current.thermalStatus, current.memoryAvailablePercent, current.powerSaveMode,
+            current.charging, processCpuPercent, Runtime.getRuntime().availableProcessors(), encoderFps, targetFps
+        )
+    }
+
+    private fun read(): Readings {
         val battery = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
@@ -70,9 +89,10 @@ internal class DeviceHealthMonitor(context: Context) {
             context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
             if (info.totalMem > 0) (info.availMem * 100 / info.totalMem).toInt() else null
         }.getOrNull()
-        return DeviceHealthPolicy.evaluate(
-            percent, thermal, memory, runCatching { power.isPowerSaveMode }.getOrDefault(false),
-            charging, processCpuPercent, Runtime.getRuntime().availableProcessors(), encoderFps, targetFps
-        )
+        return Readings(percent, charging, thermal, memory, runCatching { power.isPowerSaveMode }.getOrDefault(false))
+    }
+
+    private companion object {
+        const val READ_INTERVAL_MS = 5_000L
     }
 }

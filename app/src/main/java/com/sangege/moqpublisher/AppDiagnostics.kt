@@ -37,6 +37,9 @@ enum class BroadcastNetwork(val label: Int) {
 class AppDiagnostics(context: Context) {
     private val context = context.applicationContext
     private val recorder = DiagnosticRecorder(File(this.context.noBackupFilesDir, "diagnostics"))
+    private val history = DiagnosticWriter(recorder::record) { error ->
+        Log.w("AppDiagnostics", "Cannot write diagnostic history: ${error.javaClass.simpleName}")
+    }
     internal val metrics = StreamMetrics()
     private val exportLock = Any()
     private var previousCpuMs = Process.getElapsedCpuTime()
@@ -55,11 +58,12 @@ class AppDiagnostics(context: Context) {
 
     internal fun error(name: String, error: Throwable) = record(name, error.stackTraceToString())
 
-    private fun record(name: String, message: String) {
-        // Storage errors must never interrupt camera, audio or teardown.
-        runCatching { recorder.record(name, message) }.onFailure {
-            Log.w("AppDiagnostics", "Cannot write diagnostic history: ${it.javaClass.simpleName}")
-        }
+    private fun record(name: String, message: String) = history.record(name, message)
+
+    /** The process is about to die, so wait briefly for the asynchronous history to reach storage. */
+    internal fun crashed(thread: Thread, error: Throwable) {
+        record("uncaught_exception", "thread=${thread.name} ${error.stackTraceToString()}")
+        history.flush(500L)
     }
 
     @Synchronized
@@ -117,6 +121,7 @@ class AppDiagnostics(context: Context) {
             appendLine("AVC/HEVC encoder capabilities:")
             appendLine(encoderDescription())
         }
+        history.flush()
         recorder.export(destination, summary, processLog())
         // Bound cache usage while keeping recent exports available to share targets.
         directory.listFiles()?.filter { it.name.endsWith(".zip") && it != destination }

@@ -113,10 +113,10 @@ Each ZIP contains `summary.txt` (device, state, settings, network and AVC/HEVC e
 - `CameraPreview.kt` owns only the display texture and camera gestures; `CameraCaptureEngine.kt` owns the independent CameraX lifecycle.
 - `CameraSurfaceRenderer.kt` and `SurfaceVideoEncoder.kt` feed GPU surfaces to the hardware encoder and drain compressed frames asynchronously.
 - `MoqStreamer.kt` owns the MoQ session, media producers, audio capture and cleanup.
-- `HardwareVideoEncoder.kt`, `YuvPlaneCopy.kt` and `AnnexB.kt` handle hardware encoding, camera/codec plane layouts and independently decodable H.264/H.265 access units.
+- `AnnexB.kt` turns codec output into independently decodable H.264/H.265 access units without copying ordinary frames.
 - `CameraCapturePolicy.kt` bounds sensor resolution choices and chooses supported camera FPS ranges.
 - `AudioTimeline.kt`, `VideoFramePacer.kt`, `VideoBitrateControl.kt`, `VideoBitrateSettings.kt` and `SendRateEstimator.kt` handle live timing, encoder rate settings/control and measured transport throughput.
-- `AppDiagnostics.kt`, `DiagnosticRecorder.kt`, `StreamMetrics.kt` and `DiagnosticsExportButton.kt` record bounded diagnostics and export/share reports from the phone.
+- `AppDiagnostics.kt`, `DiagnosticWriter.kt`, `DiagnosticRecorder.kt`, `StreamMetrics.kt` and `DiagnosticsExportButton.kt` record bounded diagnostics and export/share reports from the phone.
 - `RelayUrl.kt` contains URL construction and masking helpers with JVM unit tests.
 
 ## Verification

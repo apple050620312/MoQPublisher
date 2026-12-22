@@ -21,7 +21,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import android.util.Log
-import androidx.camera.core.ImageProxy
 import androidx.core.content.ContextCompat
 import dev.moq.*
 import kotlinx.coroutines.CancellationException
@@ -144,7 +143,7 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
     private var sessionBandwidth: Bandwidth? = null
     private var videoFramePacer: VideoFramePacer? = null
     private var videoBitrateControl: VideoBitrateControl? = null
-    private var hardwareEncoder: VideoEncoder? = null
+    private var hardwareEncoder: SurfaceVideoEncoder? = null
     private var encoderModeChange: LiveVideoModeChange? = null
     @Volatile private var resettingVideo = false
     @Volatile
@@ -960,75 +959,17 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
         audioDeviceCallback = null
     }
 
-    fun onVideoFrame(imageProxy: ImageProxy) {
-        val callbackStartedNs = System.nanoTime()
-        var recordTiming = false
-        try {
-            val width = imageProxy.width
-            val height = imageProxy.height
-            if (width <= 0 || height <= 0) return
-
-            if (!isBroadcasting.get()) return
-            recordTiming = true
-            diagnostics.metrics.count(StreamMetrics.Counter.CAMERA)
-
-            synchronized(videoLock) {
-                if (!isBroadcasting.get()) return
-                if (broadcastProducer == null) return
-                // Sensor timestamps describe the capture cadence. Callback
-                // arrival times jitter when Android schedules camera/codec work.
-                if (videoFramePacer?.shouldEncode(imageProxy.imageInfo.timestamp) != true) {
-                    diagnostics.metrics.count(StreamMetrics.Counter.PACED_DROP)
-                    return
-                }
-                val current = hardwareEncoder
-                if (current == null || currentVideoWidth != width || currentVideoHeight != height) {
-                    diagnostics.event("camera_frame_format", mapOf(
-                        "width" to width, "height" to height, "crop" to imageProxy.cropRect,
-                        "rotation" to imageProxy.imageInfo.rotationDegrees, "format" to imageProxy.format,
-                        "planes" to imageProxy.planes.joinToString { "row:${it.rowStride}/pixel:${it.pixelStride}" }
-                    ))
-                    createVideoProducerLocked(width, height)
-                }
-                val encoder = hardwareEncoder as? HardwareVideoEncoder ?: return
-                val stamp = videoTimestampMapper?.map(
-                    sensorTimestampNs = imageProxy.imageInfo.timestamp,
-                    callbackTimeNs = callbackStartedNs,
-                    streamStartNs = startNanoTime
-                ) ?: VideoTimestampMapper.Stamp(
-                    timestampUs = ((callbackStartedNs - startNanoTime) / 1_000L).coerceAtLeast(0L),
-                    reset = false
-                )
-                if (stamp.reset) diagnostics.metrics.count(StreamMetrics.Counter.VIDEO_TIMESTAMP_RESET)
-                val ptsUs = stamp.timestampUs
-                val used = videoDemand?.isUsed() == true
-                if (used && !videoWasUsed) {
-                    encoder.requestKeyframe(ptsUs)
-                }
-                videoWasUsed = used
-                encoder.write(imageProxy, ptsUs)
-            }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error encoding/writing video frame: ${DiagnosticRedactor.redact(e.stackTraceToString())}")
-            diagnostics.error("video_error", e)
-            if (isBroadcasting.get()) scheduleMediaRecovery(RecoveryComponent.VIDEO_ENCODER, e, R.string.error_video)
-        } finally {
-            imageProxy.close()
-            if (recordTiming) diagnostics.metrics.timing(StreamMetrics.Stage.VIDEO_CALLBACK, System.nanoTime() - callbackStartedNs)
-        }
-    }
-
     internal fun prepareVideoSurface(
         width: Int, height: Int, framerate: Int, modeChange: LiveVideoModeChange?, screen: Boolean
     ): Surface? = synchronized(videoLock) {
         if (!isBroadcasting.get() || resettingVideo ||
             modeChange?.result?.value == LiveVideoModeChange.Result.FAILED) return@synchronized null
-        if (hardwareEncoder !is SurfaceVideoEncoder || screen != encodingScreen ||
+        if (hardwareEncoder == null || screen != encodingScreen ||
             currentVideoWidth != width || currentVideoHeight != height ||
             configuredFramerate != framerate || (modeChange?.rebuildEncoder == true &&
                 modeChange.result.value == LiveVideoModeChange.Result.PENDING && modeChange !== encoderModeChange)) {
             try {
-                createVideoProducerLocked(width, height, surfaceInput = true, framerate = framerate, modeChange = modeChange)
+                createVideoProducerLocked(width, height, framerate, modeChange)
                 if (screen != encodingScreen) {
                     videoFramePacer = VideoFramePacer(framerate)
                     encodingScreen = screen
@@ -1043,7 +984,7 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
             // CameraX can resolve the new request to the same active encoder format.
             modeChange?.finish(true)
         }
-        (hardwareEncoder as? SurfaceVideoEncoder)?.inputSurface
+        hardwareEncoder?.inputSurface
             .takeUnless { modeChange?.result?.value == LiveVideoModeChange.Result.FAILED }
     }
 
@@ -1051,7 +992,7 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
     internal fun onSurfaceFrame(sensorTimestampNs: Long): Long? = synchronized(videoLock) {
         if (!isBroadcasting.get() || resettingVideo) return@synchronized null
         diagnostics.metrics.count(StreamMetrics.Counter.CAMERA)
-        val encoder = hardwareEncoder as? SurfaceVideoEncoder ?: return@synchronized null
+        val encoder = hardwareEncoder ?: return@synchronized null
         if (videoFramePacer?.shouldEncode(sensorTimestampNs) != true) {
             diagnostics.metrics.count(StreamMetrics.Counter.PACED_DROP)
             return@synchronized null
@@ -1232,12 +1173,11 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
     }
 
     private fun createVideoProducerLocked(
-        width: Int, height: Int, surfaceInput: Boolean = false, framerate: Int = configuredFramerate,
-        modeChange: LiveVideoModeChange? = null
+        width: Int, height: Int, framerate: Int, modeChange: LiveVideoModeChange?
     ) {
         require(width > 0 && height > 0) { "Invalid video dimensions: ${width}x$height" }
 
-        if (surfaceInput && hardwareEncoder is SurfaceVideoEncoder) beforeVideoEncoderClose()
+        if (hardwareEncoder != null) beforeVideoEncoderClose()
         runCatching { hardwareEncoder?.close() }
         hardwareEncoder = null
         encoderModeChange = null
@@ -1300,7 +1240,7 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
                 synchronized(videoLock) { hardwareEncoder?.requestKeyframe(timestampUs) }
             }
         }
-        hardwareEncoder = if (surfaceInput) SurfaceVideoEncoder.open(
+        hardwareEncoder = SurfaceVideoEncoder.open(
             width, height, framerate, bitrateBps, configuredCodec, diagnostics,
             onFailure = { error ->
                 if (generation == videoGeneration) {
@@ -1315,7 +1255,7 @@ class MoqStreamer(private val context: Context, private val diagnostics: AppDiag
                 }
             },
             onEncoded = encoded
-        ) else HardwareVideoEncoder.open(width, height, framerate, bitrateBps, configuredCodec, diagnostics, encoded)
+        )
         bitrateControl.encoderOpened()
         encoderModeChange = modeChange
         if (configuredFramerate != framerate) videoFramePacer = VideoFramePacer(framerate)

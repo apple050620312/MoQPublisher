@@ -9,7 +9,6 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
-import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -38,7 +37,12 @@ internal class CameraSurfaceRenderer(
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var config: EGLConfig? = null
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var currentSurface: EGLSurface? = null
     private var program = 0
+    private var imageUniform = 0
+    private var transformUniform = 0
+    private var positionAttribute = 0
+    private var coordinateAttribute = 0
     private var input: Input? = null
     private var screenInput: Input? = null
     private var preview: Output? = null
@@ -54,7 +58,6 @@ internal class CameraSurfaceRenderer(
     private var mirrorPreview = false
     private var lastPreviewNs = 0L
     private val textureMatrix = FloatArray(16)
-    private val geometryMatrix = FloatArray(16)
     private val vertices = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         .apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
     private val coordinates = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -111,7 +114,7 @@ internal class CameraSurfaceRenderer(
     private fun refreshOverlay() {
         val frame = pendingOverlay.getAndSet(null) ?: return
         try {
-            makeCurrent(pbuffer)
+            ensureContext()
             overlay.upload(frame)
         } catch (error: Exception) {
             overlay.clear()
@@ -166,7 +169,7 @@ internal class CameraSurfaceRenderer(
                         try {
                             if (next.frameAvailable) {
                                 next.frameAvailable = false
-                                makeCurrent(pbuffer)
+                                ensureContext()
                                 next.texture.updateTexImage()
                                 next.hasFrame = true
                             }
@@ -291,7 +294,7 @@ internal class CameraSurfaceRenderer(
     private fun render(source: Input) {
         if (input !== source || screenInput != null) return
         try {
-            makeCurrent(pbuffer)
+            ensureContext()
             source.texture.updateTexImage()
             val timestamp = source.texture.timestamp
             if (timestamp == source.lastTimestamp) return
@@ -385,18 +388,14 @@ internal class CameraSurfaceRenderer(
         }
         coordinates.position(0)
         coordinates.put(checkNotNull(target.mapping)).position(0)
-        Matrix.setIdentityM(geometryMatrix, 0)
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, source.id)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "image"), 0)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "geometry"), 1, false, geometryMatrix, 0)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "transform"), 1, false, textureMatrix, 0)
-        val position = GLES20.glGetAttribLocation(program, "position")
-        val coordinate = GLES20.glGetAttribLocation(program, "coordinate")
-        GLES20.glEnableVertexAttribArray(position); GLES20.glEnableVertexAttribArray(coordinate)
-        GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, vertices)
-        GLES20.glVertexAttribPointer(coordinate, 2, GLES20.GL_FLOAT, false, 0, coordinates)
+        GLES20.glUniform1i(imageUniform, 0)
+        GLES20.glUniformMatrix4fv(transformUniform, 1, false, textureMatrix, 0)
+        GLES20.glEnableVertexAttribArray(positionAttribute); GLES20.glEnableVertexAttribArray(coordinateAttribute)
+        GLES20.glVertexAttribPointer(positionAttribute, 2, GLES20.GL_FLOAT, false, 0, vertices)
+        GLES20.glVertexAttribPointer(coordinateAttribute, 2, GLES20.GL_FLOAT, false, 0, coordinates)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         overlay.draw(vertices, viewport)
     }
@@ -419,9 +418,14 @@ internal class CameraSurfaceRenderer(
         pbuffer = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
         makeCurrent(pbuffer)
         program = linkRenderProgram(
-            "attribute vec4 position; attribute vec4 coordinate; uniform mat4 geometry; uniform mat4 transform; varying vec2 uv; void main(){gl_Position=geometry*position; uv=(transform*coordinate).xy;}",
+            "attribute vec4 position; attribute vec4 coordinate; uniform mat4 transform; varying vec2 uv; void main(){gl_Position=position; uv=(transform*coordinate).xy;}",
             "#extension GL_OES_EGL_image_external : require\nprecision mediump float; uniform samplerExternalOES image; varying vec2 uv; void main(){gl_FragColor=texture2D(image,uv);}"
         )
+        // Location lookups are driver calls. Resolve them once per program, not for every frame.
+        imageUniform = GLES20.glGetUniformLocation(program, "image")
+        transformUniform = GLES20.glGetUniformLocation(program, "transform")
+        positionAttribute = GLES20.glGetAttribLocation(program, "position")
+        coordinateAttribute = GLES20.glGetAttribLocation(program, "coordinate")
     }
 
     private fun output(surface: Surface, width: Int, height: Int, ownsSurface: Boolean): Output {
@@ -432,7 +436,14 @@ internal class CameraSurfaceRenderer(
     }
 
     private fun makeCurrent(surface: EGLSurface) {
+        if (currentSurface === surface) return
         check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "Cannot activate camera EGL context" }
+        currentSurface = surface
+    }
+
+    /** Texture updates work with any current surface; avoid an extra flush-inducing switch per frame. */
+    private fun ensureContext() {
+        if (currentSurface == null) makeCurrent(pbuffer)
     }
 
     private fun releaseOutput(output: Output?) {

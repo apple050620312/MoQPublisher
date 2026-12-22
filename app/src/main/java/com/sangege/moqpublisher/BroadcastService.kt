@@ -25,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -43,35 +45,24 @@ class BroadcastService : Service() {
         super.onCreate()
         scope.launch {
             session.streamer.streamState.collect { state ->
-                if (started) {
-                    if (state is StreamState.Live || state is StreamState.Connecting) {
-                        if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this@BroadcastService,
-                                Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-                            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
-                    } else stopSelfResult(ownedStartId)
-                }
+                if (started && !state.isActive()) stopSelfResult(ownedStartId)
             }
         }
         scope.launch {
-            session.streamer.healthState.collect { health ->
-                if (started && notificationsEnabled() && session.streamer.streamState.value.isActive()) {
-                    getSystemService(NotificationManager::class.java).notify(
-                        NOTIFICATION_ID, notification(session.streamer.streamState.value, health)
-                    )
-                }
+            // Statistics change every second; only repost when the visible notification would differ.
+            val streamer = session.streamer
+            combine(streamer.streamState, streamer.healthState, streamer.audioMuted) { state, health, muted ->
+                if (!started || !state.isActive() || !notificationsEnabled()) null
+                else NotificationContent(broadcastNotificationText(state, health, muted), appLanguageTag(), session.generation)
+            }.distinctUntilChanged().collect { content ->
+                if (content != null) getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, notification(content.text))
             }
         }
         scope.launch {
             while (true) {
                 delay(10 * 60 * 1_000L)
                 if (started) wakeLock?.acquire(15 * 60 * 1_000L)
-            }
-        }
-        scope.launch {
-            session.streamer.audioMuted.collect {
-                if (started && notificationsEnabled()) getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID, notification(session.streamer.streamState.value, session.streamer.healthState.value)
-                )
             }
         }
         scope.launch {
@@ -168,7 +159,9 @@ class BroadcastService : Service() {
     }
 
     private fun promote(state: StreamState, projection: Boolean) {
-        val notice = notification(state, session.streamer.healthState.value)
+        val notice = notification(broadcastNotificationText(
+            state, session.streamer.healthState.value, session.streamer.audioMuted.value
+        ))
         if (Build.VERSION.SDK_INT >= 29) {
             var types = if (Build.VERSION.SDK_INT >= 30) baseTypes else 0
             if (projection) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -189,9 +182,14 @@ class BroadcastService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private data class NotificationContent(val text: Int, val languageTag: String?, val generation: Long)
+
+    private fun appLanguageTag(): String? = AppLanguage.fromPreference(
+        getSharedPreferences("moq_stream_prefs", Context.MODE_PRIVATE).getString("app_language", null)
+    ).tag
+
     private fun localizedContext(): Context {
-        val prefs = getSharedPreferences("moq_stream_prefs", Context.MODE_PRIVATE)
-        val tag = AppLanguage.fromPreference(prefs.getString("app_language", null)).tag ?: return this
+        val tag = appLanguageTag() ?: return this
         return createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) })
     }
 
@@ -230,7 +228,7 @@ class BroadcastService : Service() {
             .build()
     }
 
-    private fun notification(state: StreamState, health: StreamHealthSnapshot = StreamHealthSnapshot()): Notification {
+    private fun notification(text: Int): Notification {
         val localized = localizedContext()
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(
@@ -239,29 +237,10 @@ class BroadcastService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, BroadcastService::class.java).setAction(ACTION_STOP)
             .putExtra(EXTRA_GENERATION, session.generation), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val baseText = localized.getString(when (state) {
-            StreamState.Connecting -> R.string.connecting_relay
-            is StreamState.Live -> state.statusResource()
-            else -> R.string.broadcast_notification_live
-        })
-        val healthText = when (health.level) {
-            StreamHealthLevel.CRITICAL -> localized.getString(R.string.health_critical)
-            StreamHealthLevel.WARNING -> localized.getString(R.string.health_warning)
-            StreamHealthLevel.RECOVERING -> localized.getString(R.string.health_recovering)
-            else -> null
-        }
-        val issueText = when {
-            StreamHealthReason.THERMAL in health.reasons -> localized.getString(R.string.health_thermal)
-            StreamHealthReason.LOW_BATTERY in health.reasons -> localized.getString(R.string.health_low_battery)
-            StreamHealthReason.MEMORY_PRESSURE in health.reasons -> localized.getString(R.string.health_memory_pressure)
-            else -> null
-        }
-        val audioText = if (session.streamer.audioMuted.value) localized.getString(R.string.broadcast_notification_muted) else null
-        val recovering = state is StreamState.Live && !state.recordingOnly && !state.canVerifyRemoteMedia()
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_broadcast_notification)
             .setContentTitle(localized.getString(R.string.broadcast_notification_title))
-            .setContentText(if (recovering) baseText else healthText ?: issueText ?: audioText ?: baseText)
+            .setContentText(localized.getString(text))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(0, localized.getString(R.string.stop_broadcast_now), stop).build()
     }
@@ -288,5 +267,25 @@ class BroadcastService : Service() {
                 .putExtra(EXTRA_SCREEN_EDGE, request.maxEdge)
                 .putExtra(EXTRA_SCREEN_FPS, request.fps))
         }
+    }
+}
+
+/** One line for the ongoing notification. A named device issue is more useful than a generic warning. */
+internal fun broadcastNotificationText(state: StreamState, health: StreamHealthSnapshot, muted: Boolean): Int {
+    val base = when (state) {
+        StreamState.Connecting -> R.string.connecting_relay
+        is StreamState.Live -> state.statusResource()
+        else -> R.string.broadcast_notification_live
+    }
+    return when {
+        state is StreamState.Live && !state.recordingOnly && !state.canVerifyRemoteMedia() -> base
+        health.level == StreamHealthLevel.CRITICAL -> R.string.health_critical
+        StreamHealthReason.THERMAL in health.reasons -> R.string.health_thermal
+        StreamHealthReason.LOW_BATTERY in health.reasons -> R.string.health_low_battery
+        StreamHealthReason.MEMORY_PRESSURE in health.reasons -> R.string.health_memory_pressure
+        health.level == StreamHealthLevel.WARNING -> R.string.health_warning
+        health.level == StreamHealthLevel.RECOVERING -> R.string.health_recovering
+        muted -> R.string.broadcast_notification_muted
+        else -> base
     }
 }

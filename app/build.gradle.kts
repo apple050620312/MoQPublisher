@@ -141,7 +141,6 @@ dependencies {
     implementation(libs.camerax.core)
     implementation(libs.camerax.camera2)
     implementation(libs.camerax.lifecycle)
-    implementation(libs.camerax.view)
 
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.18")

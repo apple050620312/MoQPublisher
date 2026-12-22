@@ -50,6 +50,11 @@ internal class BroadcastSession(private val application: MoqApplication) {
     val screenCaptureState = screenCapture.state
 
     init {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { diagnostics.crashed(thread, error) }
+            previousHandler?.uncaughtException(thread, error)
+        }
         camera.onOverlayError = overlay::renderFailed
         streamer.beforeVideoEncoderClose = camera::detachEncoder
         streamer.requestCameraRecovery = camera::recover

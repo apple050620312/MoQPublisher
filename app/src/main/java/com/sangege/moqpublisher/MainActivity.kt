@@ -83,12 +83,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val language by viewModel.language.collectAsState()
             val theme by viewModel.theme.collectAsState()
-            val state by viewModel.streamState.collectAsState()
+            val streamState = viewModel.streamState.collectAsState()
             val lockLandscape by viewModel.lockLandscape.collectAsState()
             LaunchedEffect(lockLandscape) {
                 requestedOrientation = if (lockLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
-            val keepAwake = state is StreamState.Connecting || state is StreamState.Live
+            val keepAwake by remember { derivedStateOf { streamState.value.isActive() } }
             DisposableEffect(keepAwake) {
                 if (keepAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -143,7 +143,12 @@ fun MainScreen(viewModel: MainViewModel) {
     val presets by viewModel.presets.collectAsState()
     val selectedPresetId by viewModel.selectedPresetId.collectAsState()
     val availableResolutions by viewModel.availableResolutions.collectAsState()
-    val streamState by viewModel.streamState.collectAsState()
+    // Statistics replace this value every second. Read only derived facts here, so the
+    // whole screen (including Settings) does not recompose with them; CameraStage reads the rest.
+    val streamStateHolder = viewModel.streamState.collectAsState()
+    val active by remember { derivedStateOf { streamStateHolder.value.isActive() } }
+    val live by remember { derivedStateOf { streamStateHolder.value is StreamState.Live } }
+    val canVerifyRemoteMedia by remember { derivedStateOf { streamStateHolder.value.canVerifyRemoteMedia() } }
     val broadcastLifecycle by viewModel.broadcastLifecycle.collectAsState()
     val configurationError by viewModel.configurationError.collectAsState()
     val coreState by viewModel.coreState.collectAsState()
@@ -247,7 +252,6 @@ fun MainScreen(viewModel: MainViewModel) {
             else viewModel.setConfigurationError(UiMessage(R.string.error_microphone_permission))
         }
     }
-    val active = streamState is StreamState.Live || streamState is StreamState.Connecting
     val scope = rememberCoroutineScope()
     val installVerifiedApp: () -> Unit = {
         if (!preparingAppInstall) {
@@ -322,7 +326,7 @@ fun MainScreen(viewModel: MainViewModel) {
     }
     val onToggleBroadcast: () -> Unit = {
         when {
-            streamState is StreamState.Live && confirmStop -> {
+            live && confirmStop -> {
                 stopConfirmationGeneration = viewModel.broadcastLifecycle.value.generation
             }
             active -> viewModel.stopBroadcast()
@@ -349,8 +353,6 @@ fun MainScreen(viewModel: MainViewModel) {
                 viewModel = viewModel,
                 useFrontCamera = useFrontCamera,
                 targetResolution = videoResolution,
-                targetFramerate = videoFps,
-                streamState = streamState,
                 configurationError = configurationError,
                 relay = viewModel.getDisplayRelayUrl(),
                 path = viewModel.getEffectiveStreamPath(),
@@ -400,7 +402,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 relayProfile = relayProfile, onRelayProfileChange = viewModel::setRelayProfile,
                 profileError = configurationError,
                 subscriberVerification = subscriberVerification, onVerifySubscription = viewModel::verifySubscription,
-                canVerifySubscription = streamState.canVerifyRemoteMedia(),
+                canVerifySubscription = canVerifyRemoteMedia,
                 streamPath = streamPath, onStreamPathChange = viewModel::setStreamPath,
                 videoCodec = videoCodec, onVideoCodecChange = viewModel::setVideoCodec,
                 videoResolution = videoResolution, onVideoResolutionChange = viewModel::setVideoResolution,
@@ -440,7 +442,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 onStopScreenCapture = viewModel::stopScreenCapture,
                 preferScreen = preferScreen, onPreferScreenChange = viewModel::setPreferScreen,
                 capturePlaybackAudio = capturePlaybackAudio, onCapturePlaybackAudioChange = viewModel::setCapturePlaybackAudio,
-                remoteControlState = remoteControlState, remoteAvailable = streamState is StreamState.Live,
+                remoteControlState = remoteControlState, remoteAvailable = live,
                 onEnableRemote = enableRemote,
                 onRevokeRemote = viewModel::revokeRemote, onCopyPairing = viewModel::copyRemotePairingCode,
                 overlay = viewModel.overlay,
@@ -456,7 +458,7 @@ fun MainScreen(viewModel: MainViewModel) {
             )
         }
         val stopGeneration = stopConfirmationGeneration
-        if (stopGeneration != null && streamState is StreamState.Live &&
+        if (stopGeneration != null && live &&
             stopGeneration == broadcastLifecycle.generation) {
             AlertDialog(
                 onDismissRequest = { stopConfirmationGeneration = null },
@@ -589,8 +591,6 @@ private fun CameraStage(
     viewModel: MainViewModel,
     useFrontCamera: Boolean,
     targetResolution: Size,
-    targetFramerate: Int,
-    streamState: StreamState,
     configurationError: UiMessage?,
     relay: String,
     path: String,
@@ -606,11 +606,12 @@ private fun CameraStage(
     onToggleDetails: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val streamState by viewModel.streamState.collectAsState()
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         CameraPreview(
             viewModel = viewModel, modifier = Modifier.fillMaxSize()
         )
-        if (streamState is StreamState.Live && streamState.phase == RelayConnectionPhase.PUBLISHING && !wideLayout) {
+        if ((streamState as? StreamState.Live)?.phase == RelayConnectionPhase.PUBLISHING && !wideLayout) {
             LiveTag(Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(16.dp))
         }
         if (wideLayout) {
@@ -963,67 +964,6 @@ private fun CameraControlBar(cameraControls: CameraControlHandle, state: CameraC
         }
         IconButton(onClick = { cameraControls.zoomBy(0.5f) }, enabled = zoomEnabled) {
             Icon(Icons.Default.ZoomIn, contentDescription = stringResource(R.string.zoom_in))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StreamTopBar(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
-    TopAppBar(
-        title = { Text(stringResource(R.string.app_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        actions = { StreamActions(viewModel, onOpenSettings) },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-    )
-}
-
-@Composable
-private fun RowScope.StreamActions(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
-    IconButton(onClick = viewModel::toggleCamera) {
-        Icon(Icons.Default.FlipCameraAndroid, contentDescription = stringResource(R.string.switch_camera))
-    }
-    IconButton(onClick = onOpenSettings) {
-        Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
-    }
-}
-
-@Composable
-private fun LandscapeContent(
-    viewModel: MainViewModel, onOpenSettings: () -> Unit,
-    preview: @Composable (Modifier) -> Unit, controls: @Composable () -> Unit
-) {
-    val width = LocalWindowInfo.current.containerSize.width
-    val panelWidth = with(LocalDensity.current) { width.toDp() * 0.4f }.coerceIn(264.dp, 360.dp)
-    Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-        preview(Modifier.weight(1f).fillMaxHeight())
-        Surface(Modifier.width(panelWidth).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.app_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    StreamActions(viewModel, onOpenSettings)
-                }
-                controls()
-            }
-        }
-    }
-}
-
-@Composable
-private fun PortraitContent(
-    viewModel: MainViewModel, onOpenSettings: () -> Unit,
-    preview: @Composable (Modifier) -> Unit, controls: @Composable () -> Unit
-) {
-    val height = LocalWindowInfo.current.containerSize.height
-    val maxPanelHeight = with(LocalDensity.current) { height.toDp() * 0.58f }.coerceAtLeast(160.dp)
-    Scaffold(topBar = { StreamTopBar(viewModel, onOpenSettings) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            preview(Modifier.fillMaxWidth().weight(1f))
-            Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.fillMaxWidth().heightIn(max = maxPanelHeight)
-                    .verticalScroll(rememberScrollState()).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) { controls() }
-            }
         }
     }
 }

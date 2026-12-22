@@ -325,9 +325,7 @@ internal class LocalRecordingManager(private val context: Context, private val d
         }
 
         fun encode(pcm: ByteArray, timestampUs: Long) {
-            drain()
-            val input = codec.dequeueInputBuffer(20_000)
-            check(input >= 0) { "AAC encoder did not accept PCM" }
+            val input = awaitInput("PCM")
             val buffer = checkNotNull(codec.getInputBuffer(input))
             buffer.clear()
             buffer.put(pcm)
@@ -337,15 +335,28 @@ internal class LocalRecordingManager(private val context: Context, private val d
         }
 
         fun finish() {
-            drain()
-            val input = codec.dequeueInputBuffer(50_000)
-            check(input >= 0) { "AAC encoder did not accept end of stream" }
+            val input = awaitInput("end of stream")
             codec.queueInputBuffer(input, 0, 0, lastTimestampUs + 20_000L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            val deadline = SystemClock.elapsedRealtime() + 500
+            val deadline = SystemClock.elapsedRealtime() + STALL_TIMEOUT_MS
             while (SystemClock.elapsedRealtime() < deadline) {
                 if (drain(10_000)) return
             }
             error("AAC encoder did not drain end of stream")
+        }
+
+        /**
+         * A busy phone can delay the codec well beyond one audio frame. Keep emptying its output,
+         * which may be what blocks it, and fail only on a real stall. The bounded event queue
+         * still stops a recording that cannot keep up.
+         */
+        private fun awaitInput(purpose: String): Int {
+            val deadline = SystemClock.elapsedRealtime() + STALL_TIMEOUT_MS
+            do {
+                drain()
+                val input = codec.dequeueInputBuffer(20_000)
+                if (input >= 0) return input
+            } while (SystemClock.elapsedRealtime() < deadline)
+            error("AAC encoder did not accept $purpose")
         }
 
         private fun drain(waitUs: Long = 0L): Boolean {
@@ -374,6 +385,10 @@ internal class LocalRecordingManager(private val context: Context, private val d
         fun close() {
             runCatching { codec.stop() }
             runCatching { codec.release() }
+        }
+
+        private companion object {
+            const val STALL_TIMEOUT_MS = 2_000L
         }
     }
 

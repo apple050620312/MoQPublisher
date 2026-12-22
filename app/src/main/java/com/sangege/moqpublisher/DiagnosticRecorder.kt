@@ -24,9 +24,9 @@ internal class DiagnosticRecorder(
     }
 
     @Synchronized
-    fun record(event: String, detail: String = "") {
+    fun record(event: String, detail: String = "", atMs: Long = nowMs()) {
         // Redact before persisting, including error messages originating in native code.
-        val prefix = "${dateFormat.format(Date(nowMs()))} ${event.replace(Regex("[\\r\\n]"), " ")} "
+        val prefix = "${dateFormat.format(Date(atMs))} ${event.replace('\r', ' ').replace('\n', ' ')} "
         val line = DiagnosticRedactor.redact(prefix + detail)
             .replace("\r", "\\r").replace("\n", "\\n")
         val encoded = (line.take(8_000) + "\n").toByteArray(Charsets.UTF_8)
@@ -62,7 +62,7 @@ internal class DiagnosticRecorder(
                         MoQPublisher diagnostic report
                         All event timestamps are UTC. History survives app restarts and rotates at 1 MiB.
                         metrics entries are interval counts/FPS using actual elapsed time, not target FPS.
-                        pixel_copy, encoder_input, encoder_drain and moq_write timings isolate processing costs.
+                        gpu_submit, encoder_drain and moq_write timings isolate processing costs.
                         Camera/encoder callbacks and MoQ publication run on separate workers;
                         video_handoff_ms includes bounded-queue wait plus native publication time.
                         network_capacity_bps is an estimate; send_kbps is measured transport throughput.
@@ -93,6 +93,7 @@ internal class DiagnosticRecorder(
 
 internal object DiagnosticRedactor {
     private val activeSecrets = ArrayDeque<String>()
+    @Volatile private var longestFirst = emptyList<String>()
     private val url = Regex("""(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"']+""")
     private val userInfo = Regex("""(?i)(://)[^/\s]*@""")
     private val namedSecret = Regex("""(?i)(\b(?:jwt|token|publish_?token|subscribe_?token|access_token|refresh_token|auth_token|authorization|password|signature|secret)\b["']?\s*[:=]\s*["']?(?:Bearer\s+)?)[^\s&;,}"']+""")
@@ -106,12 +107,14 @@ internal object DiagnosticRedactor {
             activeSecrets.addLast(value)
             while (activeSecrets.size > 16) activeSecrets.removeFirst()
         }
+        longestFirst = activeSecrets.sortedByDescending(String::length)
     }
 
     fun maskPathCredentials(text: String): String = pathCredential.replace(text) { "${it.groupValues[1]}/[redacted]" }
 
     fun redact(text: String): String {
-        val withoutQueries = url.replace(maskPathCredentials(text)) { match ->
+        // Metrics lines arrive every second and rarely contain a URL or JWT; skip patterns that cannot match.
+        val withoutQueries = if ("://" !in text) text else url.replace(maskPathCredentials(text)) { match ->
             val value = match.value
             val base = value.substringBefore('?').substringBefore('#')
             userInfo.replace(base) { "${it.groupValues[1]}[redacted]@" } +
@@ -119,9 +122,9 @@ internal object DiagnosticRedactor {
                 (if ('#' in value) "#[redacted]" else "")
         }
         val withoutSecrets = namedSecret.replace(withoutQueries) { "${it.groupValues[1]}[redacted]" }
-        var result = jwt.replace(bearer.replace(withoutSecrets, "Bearer [redacted]"), "[redacted-jwt]")
-        val secrets = synchronized(this) { activeSecrets.toList().sortedByDescending(String::length) }
-        for (secret in secrets) result = result.replace(secret, "[redacted]")
+        var result = bearer.replace(withoutSecrets, "Bearer [redacted]")
+        if ("eyJ" in result) result = jwt.replace(result, "[redacted-jwt]")
+        for (secret in longestFirst) result = result.replace(secret, "[redacted]")
         return result
     }
 }

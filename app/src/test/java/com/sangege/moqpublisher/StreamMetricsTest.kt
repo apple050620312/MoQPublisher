@@ -8,19 +8,19 @@ class StreamMetricsTest {
     fun stageTimingsSeparateCopyCostFromMoqPublicationAndResetBetweenSamples() {
         var now = 0L
         val metrics = StreamMetrics { now }
-        metrics.timing(StreamMetrics.Stage.PIXEL_COPY, 10_000_000L)
-        metrics.timing(StreamMetrics.Stage.PIXEL_COPY, 30_000_000L)
+        metrics.timing(StreamMetrics.Stage.ENCODER_DRAIN, 10_000_000L)
+        metrics.timing(StreamMetrics.Stage.ENCODER_DRAIN, 30_000_000L)
         metrics.timing(StreamMetrics.Stage.MOQ_WRITE, 2_000_000L)
         now = 1_000_000_000L
         val sample = metrics.sample()
-        assertEquals(20.0, sample["pixel_copy_avg_ms"])
-        assertEquals(30.0, sample["pixel_copy_max_ms"])
+        assertEquals(20.0, sample["encoder_drain_avg_ms"])
+        assertEquals(30.0, sample["encoder_drain_max_ms"])
         assertEquals(2.0, sample["moq_write_avg_ms"])
         now = 2_000_000_000L
-        assertNull(metrics.sample()["pixel_copy_avg_ms"])
-        metrics.timing(StreamMetrics.Stage.ENCODER_INPUT, 9_000_000L)
+        assertNull(metrics.sample()["encoder_drain_avg_ms"])
+        metrics.timing(StreamMetrics.Stage.MOQ_WRITE, 9_000_000L)
         metrics.reset()
-        assertNull(metrics.sample()["encoder_input_avg_ms"])
+        assertNull(metrics.sample()["moq_write_avg_ms"])
     }
 
     @Test

@@ -9,7 +9,6 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.MeteringPoint
-import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import androidx.camera.core.ZoomState
@@ -46,7 +45,6 @@ class CameraControlHandle(private val onExposureSaved: (Float) -> Unit = {}) {
     val state: StateFlow<CameraControlState> = _state.asStateFlow()
 
     private var camera: Camera? = null
-    private var previewView: PreviewView? = null
     private var lifecycleOwner: LifecycleOwner? = null
     private var zoomObserver: Observer<ZoomState>? = null
     private var torchObserver: Observer<Int>? = null
@@ -54,13 +52,6 @@ class CameraControlHandle(private val onExposureSaved: (Float) -> Unit = {}) {
     private var center: (() -> Pair<Float, Float>)? = null
     private var executor: Executor? = null
     private var requestedExposureEv = 0f
-
-    @Synchronized
-    fun attach(boundCamera: Camera, view: PreviewView, owner: LifecycleOwner) {
-        attach(boundCamera, owner, { x, y -> view.meteringPointFactory.createPoint(x, y) },
-            { view.width / 2f to view.height / 2f }, view.context.mainExecutorCompat())
-        previewView = view
-    }
 
     @Synchronized
     internal fun attach(
@@ -119,7 +110,6 @@ class CameraControlHandle(private val onExposureSaved: (Float) -> Unit = {}) {
         zoomObserver = null
         torchObserver = null
         camera = null
-        previewView = null
         lifecycleOwner = null
         meter = null
         center = null
@@ -209,5 +199,3 @@ class CameraControlHandle(private val onExposureSaved: (Float) -> Unit = {}) {
         }, executor ?: return)
     }
 }
-
-private fun android.content.Context.mainExecutorCompat(): Executor = androidx.core.content.ContextCompat.getMainExecutor(this)
